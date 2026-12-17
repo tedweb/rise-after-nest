@@ -27,4 +27,6 @@ Build both projects with `npm run build`. The public Sanity project ID and datas
 
 ## Publishing
 
+Follow the [Markdown publishing guide](astro-frontend/README.md#publish-a-travel-story) to publish a new Travel Journal article through GitHub. Existing articles remain in Sanity.
+
 Deploy the Astro frontend to Cloudflare Workers from the `astro-frontend` root. Deploy the content Studio from `sanity-backend` with `npm run deploy --workspace sanity-backend`. Published Sanity content should trigger a Cloudflare build through a deploy hook.

@@ -1,6 +1,6 @@
 # Rise After Nest Astro frontend
 
-The production travel site is built with Astro, with a React island for the interactive trip map and Sanity Content Lake for editorial content.
+The production travel site is built with Astro, with a React island for the interactive trip map and a Travel Journal combining Markdown from GitHub with published Sanity posts.
 
 ## Local development
 
@@ -11,13 +11,35 @@ npm run dev
 
 Copy `.env.example` to `.env` only when you need to target a different public Sanity project or dataset.
 
+## Publish a travel story
+
+Add one Markdown file in `astro-frontend/src/content/posts/`. The filename sets the URL. For example, `before-the-first-boat.md` appears at `/blog/before-the-first-boat/` and in `/journal/`, newest first. Use lowercase letters, digits and single hyphens. Each slug must be unique across Markdown and Sanity.
+
+```markdown
+---
+title: "Before the First Boat"
+excerpt: "An early walk along the docks."
+publishedAt: "2026-12-17"
+---
+
+The harbor was still asleep.
+
+## At the pier
+
+A pelican kept watch.
+```
+
+Include all three fields. Use a quoted ISO date or a timestamp with a time zone. The date controls display and sorting. Every file in this folder ending in `.md` is published on build, even if dated in the future. Keep drafts, private notes and credentials out of this public repository.
+
+Check the branch preview before merging. Verify the journal card, article body and an existing Sanity story. A Sanity read failure or duplicate URL stops the build to protect existing stories.
+
 ## Validation
 
 ```sh
 npm test
 ```
 
-The test command runs Astro's type checks, creates the static production build, and verifies the generated HTML and metadata.
+This runs type checks, builds the site and verifies the HTML and metadata. Run `npm run test:markdown` for a disposable copy that adds a sample, checks rendering and verifies failures for an invalid date and a duplicate Sanity slug. Both commands need read access to the public Sanity dataset.
 
 ## Cloudflare deployment
 
@@ -29,4 +51,4 @@ npm run deploy
 
 For Workers Builds, use `astro-frontend` as the root directory, `npm run build` as the build command, and `npx wrangler deploy` as the deploy command.
 
-Because the site is statically generated, configure a Sanity publish webhook to call a Cloudflare deploy hook when published posts change.
+GitHub pushes trigger Workers Builds for connected branches. Use a preview build for test articles. Keep the Sanity publish webhook for changes made in Studio. Markdown publishing needs no Sanity write or extra deploy hook.
