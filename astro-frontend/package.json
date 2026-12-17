@@ -8,9 +8,9 @@
   },
   "scripts": {
     "dev": "cross-env ASTRO_DEV_BACKGROUND=0 astro dev",
-    "build": "astro check && astro build",
+    "build": "astro check && astro build && node --test tests/journal.test.mjs",
     "preview": "astro preview",
-    "test": "npm run build && node --test tests/*.test.mjs",
+    "test": "npm run build && node --test tests/rendered-html.test.mjs",
     "test:markdown": "node tests/markdown-preview.mjs",
     "deploy": "npm run build && wrangler deploy"
   },

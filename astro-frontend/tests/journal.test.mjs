@@ -40,3 +40,14 @@ test("each GitHub Markdown file produces a journal entry and a canonical URL", a
     assert.ok(html.includes(`rel="canonical" href="https://riseafternest.com/blog/${slug}/"`));
   }
 });
+
+test("preview renders the Markdown fixture once and preserves the Sanity story", async () => {
+  const slug = "before-the-first-boat";
+  assert.equal(links.filter(link => link === slug).length, 1);
+  assert.ok(links.indexOf(slug) < links.indexOf("six-days-in-paradise2"));
+  const html = await read(`blog/${slug}/index.html`);
+  assert.match(html, /<h1>Before the First Boat<\/h1>/);
+  assert.match(html, /<h2[^>]*>A few minutes to spare<\/h2>/);
+  assert.match(html, /<em>This fictional travel note/);
+  assert.ok((await read("sitemap-0.xml")).includes(`/blog/${slug}/`));
+});
