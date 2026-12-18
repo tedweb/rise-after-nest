@@ -5,19 +5,17 @@ import Header from "../../components/Header.astro";
 import Footer from "../../components/Footer.astro";
 import PortableImage from "../../components/PortableImage.astro";
 import PortableLink from "../../components/PortableLink.astro";
-import {getPost, getPostSlugs, imageUrl, type Post} from "../../lib/sanity";
+import {imageUrl} from "../../lib/sanity";
+import {getJournalPosts, type JournalPost} from "../../lib/journal";
 
 export async function getStaticPaths() {
-  const slugs = await getPostSlugs();
-  const posts = await Promise.all(slugs.map(async ({slug}) => ({slug, post: await getPost(slug)})));
-
-  return posts
-    .filter((entry): entry is {slug: string; post: Post} => Boolean(entry.post))
-    .map(({slug, post}) => ({params: {slug}, props: {post}}));
+  const posts = await getJournalPosts();
+  return posts.map(post => ({params: {slug: post.slug}, props: {post}}));
 }
 
-type Props = {post: Post};
+type Props = {post: JournalPost};
 const {post} = Astro.props;
+const {Content} = post;
 const hero = post.mainImage?.asset
   ? imageUrl(post.mainImage).width(1800).height(1000).fit("crop").auto("format").url()
   : "/images/nassau-shark.jpg";
@@ -53,7 +51,7 @@ const components = {
         <img src={hero} alt={post.mainImage?.alt ?? post.title} />
         {post.mainImage?.caption && <figcaption>{post.mainImage.caption}</figcaption>}
       </figure>
-      <div class="postBody"><PortableText value={post.body ?? []} {components} /></div>
+      <div class="postBody">{Content ? <Content /> : <PortableText value={post.body ?? []} {components} />}</div>
     </article>
     <div class="postFooter"><a href="/journal/">← Back to the travel journal</a></div>
     <Footer />

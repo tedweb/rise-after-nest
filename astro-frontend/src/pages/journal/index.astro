@@ -4,9 +4,9 @@ import Header from "../../components/Header.astro";
 import Footer from "../../components/Footer.astro";
 import PageHero from "../../components/PageHero.astro";
 import StoryCard from "../../components/StoryCard.astro";
-import {getPosts} from "../../lib/sanity";
+import {getJournalPosts} from "../../lib/journal";
 import {fallbackStory, photos} from "../../lib/site";
-const posts = await getPosts();
+const posts = await getJournalPosts();
 const stories = posts.length ? posts : [fallbackStory];
 ---
 <BaseLayout title="Travel Journal | Rise After Nest" description="Travel stories from Doug and Tara’s next chapter.">
