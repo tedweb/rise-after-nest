@@ -18,10 +18,10 @@ const {post} = Astro.props;
 const {Content} = post;
 const hero = post.mainImage?.asset
   ? imageUrl(post.mainImage).width(1800).height(1000).fit("crop").auto("format").url()
-  : "/images/nassau-shark.jpg";
+  : Content ? post.featuredImage : "/images/nassau-shark.jpg";
 const socialImage = post.mainImage?.asset
   ? imageUrl(post.mainImage).width(1200).height(630).fit("crop").auto("format").url()
-  : "/og.png";
+  : post.featuredImage ?? "/og.png";
 const title = post.seo?.metaTitle ?? `${post.title} | Rise After Nest`;
 const description = post.seo?.metaDescription ?? post.excerpt;
 const canonical = post.seo?.canonicalUrl ?? new URL(Astro.url.pathname, Astro.site).href;
@@ -47,10 +47,10 @@ const components = {
         <p class="postDeck">{post.excerpt}</p>
         <div class="postByline">By {post.author ?? "Doug & Tara Markott"} · {publishedDate}</div>
       </header>
-      <figure class="postHero">
-        <img src={hero} alt={post.mainImage?.alt ?? post.title} />
+      {hero && <figure class="postHero">
+        <img src={hero} alt={post.featuredAlt ?? post.mainImage?.alt ?? post.title} />
         {post.mainImage?.caption && <figcaption>{post.mainImage.caption}</figcaption>}
-      </figure>
+      </figure>}
       <div class="postBody">{Content ? <Content /> : <PortableText value={post.body ?? []} {components} />}</div>
     </article>
     <div class="postFooter"><a href="/journal/">← Back to the travel journal</a></div>

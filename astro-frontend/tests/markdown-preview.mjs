@@ -9,7 +9,7 @@ const fixture = await readFile(new URL("./fixtures/before-the-first-boat.md", im
 await mkdir(".tmp-config", {recursive: true});
 const cwd = await mkdtemp(".tmp-config/preview-");
 try {
-  for (const path of ["src", "tests", "public", "astro.config.mjs", "package.json", "tsconfig.json", "wrangler.jsonc"]) {
+  for (const path of ["src", "tests", "public", "scripts", "astro.config.mjs", "package.json", "tsconfig.json", "wrangler.jsonc"]) {
     await cp(path, join(cwd, path), {recursive: true});
   }
   const post = slug => join(cwd, "src/content/posts", slug + ".md");

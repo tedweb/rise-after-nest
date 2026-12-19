@@ -40,3 +40,21 @@ test("each GitHub Markdown file produces a journal entry and a canonical URL", a
     assert.ok(html.includes(`rel="canonical" href="https://riseafternest.com/blog/${slug}/"`));
   }
 });
+
+test("Markdown cards and headers use only the chosen featured photo", async () => {
+  const files = await readdir(new URL("../src/content/posts/", import.meta.url));
+  for (const file of files.filter(name => name.endsWith(".md"))) {
+    const slug = file.slice(0, -3);
+    const md = await readFile(new URL("../src/content/posts/" + file, import.meta.url), "utf8");
+    const featured = md.match(/^featuredImage: "([^"]+)"$/m)?.[1];
+    const html = await read(`blog/${slug}/index.html`);
+    const card = journal.split('<article class="story-card">').slice(1).map(s => s.split("</article>")[0])
+      .find(s => s.includes('href="/blog/' + slug + '"'));
+    assert.ok(card);
+    assert.equal(card.match(/<img src="([^"]+)"/)?.[1], featured);
+    assert.equal(html.match(/class="postHero">\s*<img src="([^"]+)"/)?.[1], featured);
+    const body = html.split('class="postBody">')[1].split("</article>")[0];
+    const images = [...md.matchAll(/!\[[^\n]*?\]\((\/images\/markiva\/[^)]+)\)/g)].map(m => m[1]);
+    assert.deepEqual([...body.matchAll(/<img[^>]*src="(\/images\/markiva\/[^"]+)"/g)].map(m => m[1]), images);
+  }
+});

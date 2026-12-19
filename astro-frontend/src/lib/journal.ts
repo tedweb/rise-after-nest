@@ -5,12 +5,14 @@ import {getPosts, type Post} from "./sanity";
 const metadata = z.strictObject({
   title: z.string().trim().min(1),
   excerpt: z.string().trim().min(1),
+  featuredImage: z.string().optional(),
+  featuredAlt: z.string().trim().min(1).optional(),
   publishedAt: z.union([z.iso.date(), z.iso.datetime({offset: true}), z.date()])
     .transform(value => new Date(value).toISOString()),
 });
 
 type MarkdownPost = MarkdownInstance<Record<string, unknown>>;
-export type JournalPost = Post & {Content?: MarkdownPost["Content"]};
+export type JournalPost = Post & {Content?: MarkdownPost["Content"]; featuredImage?: string; featuredAlt?: string};
 
 const files = import.meta.glob<MarkdownPost>("../content/posts/*.md", {eager: true});
 
@@ -22,6 +24,11 @@ function readMarkdown(path: string, file: MarkdownPost): JournalPost {
   const result = metadata.safeParse(file.frontmatter);
   if (!result.success) throw new Error(`Invalid post metadata in ${path}: ${result.error.message}`);
   if (!file.rawContent().trim()) throw new Error(`Empty post body in ${path}`);
+  const {featuredImage, featuredAlt} = result.data;
+  if ((featuredImage === undefined) !== (featuredAlt === undefined) ||
+      (featuredImage !== undefined && !new RegExp("^/images/markiva/" + slug + "/1-[a-f0-9]{64}[.]jpg$").test(featuredImage))) {
+    throw new Error("Check the featured image path and alt text in " + path);
+  }
   return {...result.data, slug, Content: file.Content};
 }
 

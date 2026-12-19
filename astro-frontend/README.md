@@ -31,6 +31,8 @@ A pelican kept watch.
 
 Include all three fields. Use a quoted ISO date or a timestamp with a time zone. The date controls display and sorting. Every file in this folder ending in `.md` is published on build, even if dated in the future. Keep drafts, private notes and credentials out of this public repository.
 
+For an optional featured photo, include both `featuredImage` and `featuredAlt` above the closing line of front matter. Markiva uses `/images/markiva/<slug>/1-<sha256>.jpg` for the card and article header. Omit both fields for a text header. Inline photos use ordinary Markdown image syntax with alt text. Number the files in reading order from 1, including the featured photo if present. Commit only the reviewed JPEG copies under `astro-frontend/public/images/markiva/<slug>/` with the Markdown. The build checks that each referenced file matches its SHA-256 digest. All of these files are public.
+
 Check the branch preview before merging. Verify the journal card, article body and an existing Sanity story. A Sanity read failure or duplicate URL stops the build to protect existing stories.
 
 ## Validation
