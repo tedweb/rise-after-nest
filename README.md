@@ -5,7 +5,6 @@ This monorepo contains the public travel site and its Sanity content studio.
 ## Projects
 
 - `astro-frontend` — the production Astro site deployed to Cloudflare Workers.
-- `nextjs-frontend` — the preserved Vinext/Next.js implementation for migration reference and rollback.
 - `sanity-backend` — Sanity Studio, schemas, migration scripts, and content validation.
 
 ## Development
