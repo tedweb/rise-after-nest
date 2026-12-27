@@ -30,6 +30,11 @@
       "migrations_dir": "migrations"
     }
   ],
+  "send_email": [
+    {
+      "name": "EMAIL"
+    }
+  ],
   "routes": [
     {
       "pattern": "riseafternest.com",

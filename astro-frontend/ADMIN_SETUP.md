@@ -7,7 +7,7 @@ This guide covers local development and production Cloudflare setup for the Rise
 - **Hybrid Astro + Cloudflare Worker deployment:** All public marketing pages stay statically prerendered in `dist/client`. Only `/admin/*` and `/api/admin/*` run on demand in the Worker, while `run_worker_first` intercepts `/journal*` and `/blog/*` to apply instant D1 post-visibility overrides.
 - **Unified Roles & RBAC:** Each role maps strictly 1-to-1 (`alias@riseafternest.com` → single personal email) and grants per-section admin permissions (`email_roles`, `posts`, `inbox`, `subscribers`, `media`, `site_ops`).
 - **Cloudflare Access Auth:** Edge authentication with RS256 JWT verification inside Astro middleware, plus a bootstrap super-admin env var (`ADMIN_BOOTSTRAP_EMAILS`) so you can never lock yourself out.
-- **Inbound Role-Based Email Routing:** Exported `email()` handler on `src/worker.ts` routes mail via D1, rejects unmapped/unassigned/unverified/disabled addresses with SMTP errors, and logs metadata only (never email bodies).
+- **Inbound Role-Based Email Routing:** Exported `email()` handler on `src/worker.ts` routes mail via D1, relays verified mail via Cloudflare Email Sending (`EMAIL` binding) with `[Rise After Nest · <Role>]` subject prefixes and `Reply-To` set to the original sender (falling back to raw `message.forward()` if needed), rejects unmapped/unassigned/unverified/disabled addresses with SMTP errors, and logs metadata only (never email bodies).
 - **Automated Destination Verification:** Calls Cloudflare's Email Routing Destination Addresses API when a target email is assigned or updated in `/admin/roles/`.
 - **Instant Reversible Post Hiding:** Toggling Hide/Restore in `/admin/posts/` hides any Sanity or Markdown story from `/journal/` and returns HTTP `404` on `/blog/[slug]/` without waiting for a rebuild.
 
@@ -67,8 +67,8 @@ npx wrangler secret put CF_ACCOUNT_ID            # Cloudflare Account ID
 npx wrangler secret put CF_API_TOKEN             # Scoped API token (see below)
 ```
 
-For `CF_API_TOKEN`, create an account-owned API token with the narrowest required scope:
-- **Account** → **Email Routing Addresses** → **Edit**
+For `CF_API_TOKEN`, create a **User API Token** (**My Profile** → **API Tokens** → **Create Token**, *not* Account API Tokens) with the narrowest required scope:
+- **Account** → **Email Routing Addresses** → **Edit** (scoped to this account)
 
 ### C. Protect `/admin` and `/api/admin` with Cloudflare Access
 

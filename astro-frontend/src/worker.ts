@@ -76,6 +76,6 @@ export default {
       throw new Error("DB binding is required for inbound email routing.");
     }
     const emailDomain = workerEnv.EMAIL_DOMAIN?.trim() || "riseafternest.com";
-    await handleInboundEmail(message, workerEnv.DB, emailDomain);
+    await handleInboundEmail(message, workerEnv.DB, emailDomain, workerEnv.EMAIL);
   },
 };

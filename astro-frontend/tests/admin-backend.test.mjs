@@ -579,3 +579,126 @@ test("post visibility hides and restores posts and strips hidden journal cards",
   assert.equal(await restorePost(db, "six-days-in-paradise2"), true);
   assert.equal(await isPostHidden(db, "six-days-in-paradise2"), false);
 });
+
+function streamFromText(text) {
+  const bytes = new TextEncoder().encode(text);
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
+
+test("inbound email relay prefixes subject, sets Reply-To, preserves attachments, and falls back safely", async () => {
+  const db = createFakeD1();
+  const admin = await createRole(db, {
+    name: "Admin",
+    aliasLocalPart: "admin",
+    targetEmail: "mrtedweb@gmail.com",
+    permissions: ["email_roles"],
+  });
+  await updateRoleVerification(db, admin.id, {
+    cfDestinationId: "dest-admin",
+    verificationStatus: "verified",
+    verificationError: null,
+  });
+
+  const boundary = "ran-boundary-123";
+  const rawMime = [
+    'From: "Jane Traveler" <jane@example.com>',
+    "To: admin@riseafternest.com",
+    "Subject: Question about Nassau",
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Hi Doug & Tara, loved your Nassau post!",
+    `--${boundary}`,
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    "<html><body><p>Hi <strong>Doug &amp; Tara</strong>, loved your Nassau post!</p></body></html>",
+    `--${boundary}`,
+    'Content-Type: text/plain; name="note.txt"',
+    'Content-Disposition: attachment; filename="note.txt"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    btoa("hello attachment"),
+    `--${boundary}--`,
+    "",
+  ].join("\r\n");
+
+  const sent = [];
+  const fakeEmailSender = {
+    async send(payload) {
+      sent.push(payload);
+      return {messageId: "msg-1"};
+    },
+  };
+
+  const relayMsg = {
+    ...createFakeMessage({from: "jane@example.com", to: "admin@riseafternest.com", subject: "Question about Nassau"}),
+    raw: streamFromText(rawMime),
+  };
+
+  const decision = await handleInboundEmail(relayMsg, db, "riseafternest.com", fakeEmailSender);
+  assert.equal(decision.status, "forwarded");
+  assert.equal(decision.mode, "relay");
+  assert.equal(sent.length, 1);
+  assert.equal(relayMsg.forwarded.length, 0);
+
+  const mail = sent[0];
+  assert.equal(mail.to, "mrtedweb@gmail.com");
+  assert.deepEqual(mail.from, {email: "admin@riseafternest.com", name: "Rise After Nest (Admin)"});
+  assert.deepEqual(mail.replyTo, {email: "jane@example.com", name: "Jane Traveler"});
+  assert.equal(mail.subject, "[Rise After Nest · Admin] Question about Nassau");
+  assert.match(mail.text, /Original sender: Jane Traveler <jane@example\.com>/);
+  assert.match(mail.text, /loved your Nassau post!/);
+  assert.match(mail.html, /Rise After Nest/);
+  assert.match(mail.html, /Jane Traveler &lt;jane@example\.com&gt;/);
+  assert.match(mail.html, /<strong>Doug &amp; Tara<\/strong>/);
+  assert.equal(mail.attachments?.length, 1);
+  assert.equal(mail.attachments[0].filename, "note.txt");
+  assert.equal(mail.attachments[0].type, "text/plain");
+  assert.equal(mail.attachments[0].disposition, "attachment");
+
+  // No double-prefixing and plain string replyTo when sender has no display name
+  const replyMime = [
+    "From: plain@example.com",
+    "To: admin@riseafternest.com",
+    "Subject: [Rise After Nest · Admin] Re: Question",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Follow up message",
+  ].join("\r\n");
+  const replyMsg = {
+    ...createFakeMessage({from: "plain@example.com", to: "admin@riseafternest.com", subject: "[Rise After Nest · Admin] Re: Question"}),
+    raw: streamFromText(replyMime),
+  };
+  await handleInboundEmail(replyMsg, db, "riseafternest.com", fakeEmailSender);
+  assert.equal(sent[1].subject, "[Rise After Nest · Admin] Re: Question");
+  assert.equal(sent[1].replyTo, "plain@example.com");
+
+  // Falls back to message.forward() if EMAIL binding throws
+  const failingSender = {
+    async send() {
+      throw new Error("Sending not ready");
+    },
+  };
+  const fallbackMsg = {
+    ...createFakeMessage({from: "jane@example.com", to: "admin@riseafternest.com", subject: "Fallback test"}),
+    raw: streamFromText(replyMime),
+  };
+  const fallbackDecision = await handleInboundEmail(fallbackMsg, db, "riseafternest.com", failingSender);
+  assert.equal(fallbackDecision.status, "forwarded");
+  assert.equal(fallbackDecision.mode, "forward_fallback");
+  assert.equal(fallbackMsg.forwarded.length, 1);
+  assert.equal(fallbackMsg.forwarded[0].rcptTo, "mrtedweb@gmail.com");
+
+  const logs = await listEmailLogs(db, 10);
+  assert.equal(logs.length, 3);
+  assert.ok(logs.every(l => l.status === "forwarded"));
+  assert.ok(logs.some(l => l.subject === "[Rise After Nest · Admin] Question about Nassau"));
+});

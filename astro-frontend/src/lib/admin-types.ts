@@ -72,10 +72,41 @@ export interface AssetsBindingLike {
   fetch(input: Request | URL | string, init?: RequestInit): Promise<Response>;
 }
 
+export interface EmailAddressLike {
+  email: string;
+  name: string;
+}
+
+export interface EmailAttachmentLike {
+  content: string | ArrayBuffer | ArrayBufferView;
+  filename: string;
+  type: string;
+  disposition: "attachment" | "inline";
+  contentId?: string;
+}
+
+export interface EmailMessageBuilderLike {
+  to?: string | EmailAddressLike | Array<string | EmailAddressLike>;
+  cc?: string | EmailAddressLike | Array<string | EmailAddressLike>;
+  bcc?: string | EmailAddressLike | Array<string | EmailAddressLike>;
+  from: string | EmailAddressLike;
+  subject: string;
+  html?: string;
+  text?: string;
+  replyTo?: string | EmailAddressLike;
+  attachments?: EmailAttachmentLike[];
+  headers?: Record<string, string>;
+}
+
+export interface SendEmailBindingLike {
+  send(message: EmailMessageBuilderLike): Promise<{messageId?: string}>;
+}
+
 export interface ForwardableEmailMessageLike {
   readonly from: string;
   readonly to: string;
   readonly headers: Headers;
+  readonly raw?: ReadableStream<Uint8Array>;
   readonly rawSize?: number;
   setReject(reason: string): void;
   forward(rcptTo: string, headers?: Headers): Promise<void>;
@@ -84,6 +115,7 @@ export interface ForwardableEmailMessageLike {
 export interface WorkerEnv {
   DB?: D1DatabaseLike;
   ASSETS?: AssetsBindingLike;
+  EMAIL?: SendEmailBindingLike;
   EMAIL_DOMAIN?: string;
   ADMIN_BOOTSTRAP_EMAILS?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
