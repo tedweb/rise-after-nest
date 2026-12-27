@@ -1,0 +1,16 @@
+# Copy to .dev.vars for local development (never commit .dev.vars)
+
+# Localhost-only fallback admin identity (ignored when CF Access vars are set
+# or when the request hostname is not localhost / 127.0.0.1)
+DEV_ADMIN_EMAIL=admin@example.com
+
+# Comma-separated personal emails that always hold full bootstrap admin access
+ADMIN_BOOTSTRAP_EMAILS=admin@example.com
+
+# Cloudflare Access (Zero Trust) — set as secrets in production
+# CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+# CF_ACCESS_AUD=your-access-application-aud-tag
+
+# Cloudflare Email Routing Destination Addresses REST API — set as secrets in production
+# CF_ACCOUNT_ID=your-cloudflare-account-id
+# CF_API_TOKEN=your-scoped-email-routing-api-token

@@ -1,11 +1,35 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "rise-after-nest",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-08-25",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "assets": {
     "directory": "./dist/client",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/admin",
+      "/admin/*",
+      "/api/*",
+      "/journal",
+      "/journal/*",
+      "/blog/*"
+    ]
   },
+  "vars": {
+    "EMAIL_DOMAIN": "riseafternest.com"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rise-after-nest-db",
+      "database_id": "f5a1ad23-26b4-4130-a80b-9b63e9f47648",
+      "migrations_dir": "migrations"
+    }
+  ],
   "routes": [
     {
       "pattern": "riseafternest.com",

@@ -6,7 +6,7 @@ const src = story.mainImage?.asset
   ? imageUrl(story.mainImage).width(featured ? 1300 : 900).height(featured ? 850 : 650).fit("crop").auto("format").url()
   : image ?? "/images/nassau-shark.jpg";
 ---
-<article class:list={["story-card", {featured}]}>
+<article class:list={["story-card", {featured}]} data-post-slug={story.slug.toLowerCase()}>
   <a class="story-card-image" href={`/blog/${story.slug}`}><img src={src} alt={story.mainImage?.alt ?? story.title} loading="lazy" /></a>
   <div class="story-card-copy">
     <span class="pill">{tag ?? story.categories?.[0] ?? "Travel journal"}</span>

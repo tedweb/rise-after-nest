@@ -1,0 +1,108 @@
+---
+import {env} from "cloudflare:workers";
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import {hasPermission} from "../../lib/auth.ts";
+import {isEmailApiConfigured} from "../../lib/cloudflare-email-api.ts";
+import {listHiddenPosts} from "../../lib/post-visibility.ts";
+import {listEmailLogs, listRoles} from "../../lib/roles-repo.ts";
+
+export const prerender = false;
+
+const user = Astro.locals.adminUser;
+const canManageRoles = hasPermission(user, "email_roles");
+const canManagePosts = hasPermission(user, "posts");
+const dbConfigured = Boolean(env.DB);
+const emailApiReady = isEmailApiConfigured(env);
+
+let roleCount = 0;
+let verifiedCount = 0;
+let logCount = 0;
+let hiddenCount = 0;
+let dbError: string | null = null;
+
+if (env.DB) {
+  try {
+    const [roles, logs, hidden] = await Promise.all([
+      listRoles(env.DB),
+      listEmailLogs(env.DB, 50),
+      listHiddenPosts(env.DB),
+    ]);
+    roleCount = roles.length;
+    verifiedCount = roles.filter(r => r.verificationStatus === "verified").length;
+    logCount = logs.length;
+    hiddenCount = hidden.length;
+  } catch (error) {
+    dbError = error instanceof Error ? error.message : "Unable to read D1 database.";
+  }
+}
+---
+
+<AdminLayout title="Overview" section="overview">
+  <header class="admin-header">
+    <div>
+      <p class="admin-kicker">PHASE 1 · OPERATIONS CONSOLE</p>
+      <h1>Admin Overview</h1>
+      <p>
+        Manage unified roles, <code>@{env.EMAIL_DOMAIN ?? "riseafternest.com"}</code> email routing,
+        verification status, and instant post visibility across Sanity and Markdown stories.
+      </p>
+    </div>
+  </header>
+
+  {!dbConfigured && (
+    <div class="alert warn">
+      <strong>D1 database binding missing.</strong> Bind <code>DB</code> in <code>wrangler.jsonc</code> and run
+      <code>npx wrangler d1 migrations apply rise-after-nest-db --local</code>. See <code>ADMIN_SETUP.md</code>.
+    </div>
+  )}
+  {dbError && (
+    <div class="alert error">
+      <strong>Database error:</strong> {dbError} — ensure migrations in <code>migrations/</code> have been applied.
+    </div>
+  )}
+
+  <section class="stat-grid">
+    <div class="stat-card">
+      <span>Configured Roles</span>
+      <strong>{roleCount}</strong>
+      <small>Strict 1-to-1 alias mappings</small>
+    </div>
+    <div class="stat-card">
+      <span>Verified Destinations</span>
+      <strong>{verifiedCount}</strong>
+      <small>{emailApiReady ? "Cloudflare Email API connected" : "Email API creds not set yet"}</small>
+    </div>
+    <div class="stat-card">
+      <span>Recent Inbound Emails</span>
+      <strong>{logCount}</strong>
+      <small>Metadata only (last 50)</small>
+    </div>
+    <div class="stat-card">
+      <span>Hidden Posts</span>
+      <strong>{hiddenCount}</strong>
+      <small>Instant reversible D1 overrides</small>
+    </div>
+  </section>
+
+  <section class="quick-grid">
+    {canManageRoles && (
+      <a class="quick-card" href="/admin/roles/">
+        <span class="badge green">Email &amp; RBAC</span>
+        <h3>Roles &amp; Email Routing →</h3>
+        <p>Create roles, map aliases like <code>admin@</code> to personal emails, trigger verification, and inspect delivery logs.</p>
+      </a>
+    )}
+    {canManagePosts && (
+      <a class="quick-card" href="/admin/posts/">
+        <span class="badge yellow">Visibility</span>
+        <h3>Posts Visibility →</h3>
+        <p>Hide or restore any published Sanity or Markdown story immediately without waiting for a rebuild.</p>
+      </a>
+    )}
+    <div class="quick-card" style="opacity:.75;cursor:default">
+      <span class="badge muted">Phase 2</span>
+      <h3>Inbox, Subscribers, R2 Media &amp; Site Ops</h3>
+      <p>Permission slots are already wired into every role so Phase 2 modules drop straight in.</p>
+    </div>
+  </section>
+</AdminLayout>

@@ -22,7 +22,9 @@ export default defineConfig({
   },
   integrations: [
     react(),
-    sitemap(),
+    sitemap({
+      filter: page => !page.includes("/admin") && !page.includes("/api/"),
+    }),
     sanity({
       projectId: env.PUBLIC_SANITY_PROJECT_ID ?? "fmwd9w5x",
       dataset: env.PUBLIC_SANITY_DATASET ?? "production",

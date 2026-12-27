@@ -1,0 +1,392 @@
+---
+import {env} from "cloudflare:workers";
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import {
+  ADMIN_PERMISSIONS,
+  PERMISSION_LABELS,
+  type EmailLogRecord,
+  type RoleRecord,
+} from "../../lib/admin-types.ts";
+import {hasPermission} from "../../lib/auth.ts";
+import {isEmailApiConfigured} from "../../lib/cloudflare-email-api.ts";
+import {listEmailLogs, listRoles} from "../../lib/roles-repo.ts";
+
+export const prerender = false;
+
+const user = Astro.locals.adminUser;
+const allowed = hasPermission(user, "email_roles");
+const emailDomain = env.EMAIL_DOMAIN?.trim() || "riseafternest.com";
+const emailApiReady = isEmailApiConfigured(env);
+
+let roles: RoleRecord[] = [];
+let logs: EmailLogRecord[] = [];
+let loadError: string | null = null;
+
+if (!allowed) {
+  Astro.response.status = 403;
+} else if (env.DB) {
+  try {
+    [roles, logs] = await Promise.all([listRoles(env.DB), listEmailLogs(env.DB, 50)]);
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : "Failed to load roles from D1.";
+  }
+}
+
+function statusBadgeClass(status: string): string {
+  if (status === "verified" || status === "forwarded") return "green";
+  if (status === "pending") return "yellow";
+  if (status === "unassigned") return "muted";
+  return "coral";
+}
+---
+
+<AdminLayout title="Roles & Email Routing" section="roles">
+  <header class="admin-header">
+    <div>
+      <p class="admin-kicker">UNIFIED ROLES &amp; EMAIL ROUTING</p>
+      <h1>Roles &amp; Email</h1>
+      <p>
+        Each role maps one <code>@{emailDomain}</code> alias strictly 1-to-1 to a single personal email
+        address, and controls which sections of <code>/admin</code> that person can access.
+      </p>
+    </div>
+    {allowed && (
+      <div class="btn-row">
+        <button id="sync-btn" class="btn" type="button">↻ Sync Verification Status</button>
+      </div>
+    )}
+  </header>
+
+  {!allowed ? (
+    <div class="alert error">
+      <strong>Access denied.</strong> Your assigned roles do not include the <code>email_roles</code> permission.
+    </div>
+  ) : (
+    <>
+      {!emailApiReady && (
+        <div class="alert warn">
+          <strong>Cloudflare Email Routing API credentials are not configured yet.</strong>
+          You can still create and manage roles locally in D1, and destination emails will stay
+          <code>pending</code> until <code>CF_ACCOUNT_ID</code> and <code>CF_API_TOKEN</code> are set as Worker secrets.
+        </div>
+      )}
+      {loadError && (
+        <div class="alert error">
+          <strong>Database error:</strong> {loadError}
+        </div>
+      )}
+
+      <div id="status-banner" class="alert" hidden></div>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 id="form-title">Create a Role</h2>
+            <p class="card-sub">Assigning or changing a target email automatically checks Cloudflare verification status.</p>
+          </div>
+          <button id="cancel-edit-btn" class="btn small" type="button" hidden>Cancel Edit</button>
+        </div>
+
+        <form id="role-form" data-domain={emailDomain}>
+          <input type="hidden" id="role-id" name="id" />
+          <div class="form-grid">
+            <div class="field">
+              <label for="role-name">Role Name</label>
+              <input id="role-name" name="name" type="text" placeholder="Admin" maxlength="80" required />
+            </div>
+            <div class="field">
+              <label for="role-alias">Email Alias</label>
+              <div class="alias-input">
+                <input id="role-alias" name="aliasLocalPart" type="text" placeholder="admin" required />
+                <span>@{emailDomain}</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="role-target">Personal Target Email</label>
+              <input id="role-target" name="targetEmail" type="email" placeholder="john.doe@gmail.com" />
+            </div>
+          </div>
+
+          <div style="margin-top:1.15rem">
+            <label style="font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase">
+              Admin Section Permissions
+            </label>
+            <div class="perm-grid">
+              {ADMIN_PERMISSIONS.map(perm => (
+                <label class="perm-check">
+                  <input type="checkbox" name="permissions" value={perm} />
+                  <span>
+                    <strong>{PERMISSION_LABELS[perm].label}</strong>
+                    <small>{PERMISSION_LABELS[perm].description}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-top:1.25rem;justify-content:space-between">
+            <label class="toggle-line">
+              <input type="checkbox" id="role-enabled" name="forwardingEnabled" checked />
+              <span>Enable inbound email forwarding</span>
+            </label>
+            <button id="save-role-btn" class="btn primary" type="submit">Save Role</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Configured Roles ({roles.length})</h2>
+            <p class="card-sub">Unverified or unassigned mailboxes reject inbound mail with an SMTP error and log metadata below.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th>Alias</th>
+                <th>Target Email</th>
+                <th>Verification</th>
+                <th>Permissions</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="roles-tbody">
+              {roles.length === 0 ? (
+                <tr><td colspan="6" class="empty-state">No roles configured yet. Create your first role above (e.g., <strong>Admin</strong> → <code>admin@{emailDomain}</code>).</td></tr>
+              ) : (
+                roles.map(role => (
+                  <tr data-role={JSON.stringify(role)}>
+                    <td>
+                      <strong>{role.name}</strong>
+                      {!role.forwardingEnabled && (
+                        <div><span class="badge muted" style="margin-top:.3rem">Forwarding Off</span></div>
+                      )}
+                    </td>
+                    <td><code>{role.aliasLocalPart}@{emailDomain}</code></td>
+                    <td>{role.targetEmail ?? <span style="color:#6c7d76">— Unassigned —</span>}</td>
+                    <td>
+                      <span class={`badge ${statusBadgeClass(role.verificationStatus)}`}>
+                        {role.verificationStatus}
+                      </span>
+                      {role.verificationError && (
+                        <div style="font-size:.7rem;color:#8c2c18;margin-top:.3rem;max-width:220px">{role.verificationError}</div>
+                      )}
+                    </td>
+                    <td>
+                      <div class="pill-list">
+                        {role.permissions.length === 0 ? (
+                          <span class="badge muted">Email only</span>
+                        ) : (
+                          role.permissions.map(p => (
+                            <span class="badge lavender">{PERMISSION_LABELS[p]?.label ?? p}</span>
+                          ))
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      <div class="btn-row">
+                        <button class="btn small js-edit" type="button" data-id={role.id}>Edit</button>
+                        {role.targetEmail && role.verificationStatus !== "verified" && (
+                          <button class="btn small js-resend" type="button" data-id={role.id}>Resend</button>
+                        )}
+                        <button class="btn small danger js-delete" type="button" data-id={role.id} data-name={role.name}>Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Recent Inbound Email Log</h2>
+            <p class="card-sub">Metadata only — email bodies are never stored in D1.</p>
+          </div>
+          <button id="refresh-logs-btn" class="btn small" type="button">↻ Refresh Logs</button>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Role / Target</th>
+                <th>Subject</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody">
+              {logs.length === 0 ? (
+                <tr><td colspan="6" class="empty-state">No inbound emails recorded yet.</td></tr>
+              ) : (
+                logs.map(log => (
+                  <tr>
+                    <td class="mono">{log.createdAt.replace("T", " ").slice(0, 19)}</td>
+                    <td class="mono">{log.fromAddress}</td>
+                    <td class="mono">{log.toAddress}</td>
+                    <td>
+                      {log.roleName ? <strong>{log.roleName}</strong> : <span style="color:#6c7d76">—</span>}
+                      {log.targetEmail && <div class="mono" style="color:#4e655e">{log.targetEmail}</div>}
+                    </td>
+                    <td>{log.subject || <span style="color:#6c7d76">(no subject)</span>}</td>
+                    <td>
+                      <span class={`badge ${statusBadgeClass(log.status)}`}>{log.status}</span>
+                      {log.errorMessage && (
+                        <div style="font-size:.7rem;color:#8c2c18;margin-top:.25rem;max-width:200px">{log.errorMessage}</div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <script is:inline>
+        const banner = document.getElementById("status-banner");
+        const form = document.getElementById("role-form");
+        const formTitle = document.getElementById("form-title");
+        const cancelBtn = document.getElementById("cancel-edit-btn");
+        const roleIdInput = document.getElementById("role-id");
+        const nameInput = document.getElementById("role-name");
+        const aliasInput = document.getElementById("role-alias");
+        const targetInput = document.getElementById("role-target");
+        const enabledInput = document.getElementById("role-enabled");
+        const syncBtn = document.getElementById("sync-btn");
+        const refreshLogsBtn = document.getElementById("refresh-logs-btn");
+
+        function showBanner(text, kind = "success") {
+          banner.textContent = text;
+          banner.className = `alert ${kind}`;
+          banner.hidden = false;
+        }
+
+        function resetForm() {
+          roleIdInput.value = "";
+          form.reset();
+          enabledInput.checked = true;
+          formTitle.textContent = "Create a Role";
+          cancelBtn.hidden = true;
+        }
+
+        cancelBtn?.addEventListener("click", resetForm);
+
+        form?.addEventListener("submit", async event => {
+          event.preventDefault();
+          const id = roleIdInput.value.trim();
+          const permissions = [...form.querySelectorAll('input[name="permissions"]:checked')].map(el => el.value);
+          const payload = {
+            name: nameInput.value.trim(),
+            aliasLocalPart: aliasInput.value.trim(),
+            targetEmail: targetInput.value.trim() || null,
+            forwardingEnabled: enabledInput.checked,
+            permissions,
+          };
+          const url = id ? `/api/admin/roles/${encodeURIComponent(id)}` : "/api/admin/roles";
+          const method = id ? "PATCH" : "POST";
+          try {
+            const res = await fetch(url, {
+              method,
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Failed to save role.", "error");
+              return;
+            }
+            window.location.reload();
+          } catch {
+            showBanner("Network error while saving role.", "error");
+          }
+        });
+
+        document.querySelectorAll(".js-edit").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const row = btn.closest("tr");
+            const role = JSON.parse(row.dataset.role || "{}");
+            roleIdInput.value = role.id || "";
+            nameInput.value = role.name || "";
+            aliasInput.value = role.aliasLocalPart || "";
+            targetInput.value = role.targetEmail || "";
+            enabledInput.checked = Boolean(role.forwardingEnabled);
+            const permSet = new Set(role.permissions || []);
+            form.querySelectorAll('input[name="permissions"]').forEach(el => {
+              el.checked = permSet.has(el.value);
+            });
+            formTitle.textContent = `Edit Role: ${role.name}`;
+            cancelBtn.hidden = false;
+            form.scrollIntoView({behavior: "smooth", block: "start"});
+          });
+        });
+
+        document.querySelectorAll(".js-resend").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const id = btn.dataset.id;
+            btn.disabled = true;
+            try {
+              const res = await fetch(`/api/admin/roles/${encodeURIComponent(id)}/resend-verification`, {method: "POST"});
+              const data = await res.json();
+              if (!res.ok) {
+                showBanner(data.error || "Failed to resend verification email.", "error");
+                return;
+              }
+              if (data.verificationMessage) {
+                showBanner(data.verificationMessage, "warn");
+              } else {
+                window.location.reload();
+              }
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        });
+
+        document.querySelectorAll(".js-delete").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const id = btn.dataset.id;
+            const name = btn.dataset.name;
+            if (!window.confirm(`Delete role "${name}"? Inbound mail to this alias will be rejected.`)) return;
+            const res = await fetch(`/api/admin/roles/${encodeURIComponent(id)}`, {method: "DELETE"});
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Failed to delete role.", "error");
+              return;
+            }
+            window.location.reload();
+          });
+        });
+
+        syncBtn?.addEventListener("click", async () => {
+          syncBtn.disabled = true;
+          try {
+            const res = await fetch("/api/admin/roles/sync-verification", {method: "POST"});
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Failed to sync verification status.", "error");
+              return;
+            }
+            if (!data.summary?.configured) {
+              showBanner("Cloudflare Email Routing API credentials (CF_ACCOUNT_ID / CF_API_TOKEN) are not set yet.", "warn");
+              return;
+            }
+            window.location.reload();
+          } finally {
+            syncBtn.disabled = false;
+          }
+        });
+
+        refreshLogsBtn?.addEventListener("click", () => window.location.reload());
+      </script>
+    </>
+  )}
+</AdminLayout>

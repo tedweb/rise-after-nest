@@ -10,7 +10,10 @@ const metadata = z.strictObject({
 });
 
 type MarkdownPost = MarkdownInstance<Record<string, unknown>>;
-export type JournalPost = Post & {Content?: MarkdownPost["Content"]};
+export type JournalPost = Post & {
+  Content?: MarkdownPost["Content"];
+  source?: "sanity" | "markdown";
+};
 
 const files = import.meta.glob<MarkdownPost>("../content/posts/*.md", {eager: true});
 
@@ -22,12 +25,13 @@ function readMarkdown(path: string, file: MarkdownPost): JournalPost {
   const result = metadata.safeParse(file.frontmatter);
   if (!result.success) throw new Error(`Invalid post metadata in ${path}: ${result.error.message}`);
   if (!file.rawContent().trim()) throw new Error(`Empty post body in ${path}`);
-  return {...result.data, slug, Content: file.Content};
+  return {...result.data, slug, Content: file.Content, source: "markdown"};
 }
 
-async function loadJournalPosts(): Promise<JournalPost[]> {
+export async function loadAllJournalPostsFresh(): Promise<JournalPost[]> {
   const markdown = Object.entries(files).map(([path, file]) => readMarkdown(path, file));
-  const posts = [...(await getPosts()), ...markdown];
+  const sanityPosts = (await getPosts()).map(post => ({...post, source: "sanity" as const}));
+  const posts = [...sanityPosts, ...markdown];
   const seen = new Set<string>();
   for (const {slug} of posts) {
     const key = slug.toLowerCase();
@@ -40,6 +44,6 @@ async function loadJournalPosts(): Promise<JournalPost[]> {
 // Use one snapshot for the index and every article in a static build.
 let snapshot: Promise<JournalPost[]> | undefined;
 export function getJournalPosts() {
-  if (import.meta.env.DEV) return loadJournalPosts();
-  return snapshot ??= loadJournalPosts();
+  if (import.meta.env.DEV) return loadAllJournalPostsFresh();
+  return snapshot ??= loadAllJournalPostsFresh();
 }
