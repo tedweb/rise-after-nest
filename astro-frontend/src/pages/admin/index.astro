@@ -3,8 +3,9 @@ import {env} from "cloudflare:workers";
 import AdminLayout from "../../layouts/AdminLayout.astro";
 import {hasPermission} from "../../lib/auth.ts";
 import {isEmailApiConfigured} from "../../lib/cloudflare-email-api.ts";
-import {listHiddenPosts} from "../../lib/post-visibility.ts";
+import {isGitHubConfigured} from "../../lib/github-content-api.ts";
 import {listEmailLogs, listRoles} from "../../lib/roles-repo.ts";
+import {listHiddenRoutes} from "../../lib/route-visibility.ts";
 
 export const prerender = false;
 
@@ -13,6 +14,7 @@ const canManageRoles = hasPermission(user, "email_roles");
 const canManagePosts = hasPermission(user, "posts");
 const dbConfigured = Boolean(env.DB);
 const emailApiReady = isEmailApiConfigured(env);
+const githubReady = isGitHubConfigured(env);
 
 let roleCount = 0;
 let verifiedCount = 0;
@@ -25,7 +27,7 @@ if (env.DB) {
     const [roles, logs, hidden] = await Promise.all([
       listRoles(env.DB),
       listEmailLogs(env.DB, 50),
-      listHiddenPosts(env.DB),
+      listHiddenRoutes(env.DB),
     ]);
     roleCount = roles.length;
     verifiedCount = roles.filter(r => r.verificationStatus === "verified").length;
@@ -40,11 +42,11 @@ if (env.DB) {
 <AdminLayout title="Overview" section="overview">
   <header class="admin-header">
     <div>
-      <p class="admin-kicker">PHASE 1 · OPERATIONS CONSOLE</p>
+      <p class="admin-kicker">OPERATIONS CONSOLE</p>
       <h1>Admin Overview</h1>
       <p>
         Manage unified roles, <code>@{env.EMAIL_DOMAIN ?? "riseafternest.com"}</code> email routing,
-        verification status, and instant post visibility across Sanity and Markdown stories.
+        and your full site map inside Site Explorer.
       </p>
     </div>
   </header>
@@ -78,9 +80,9 @@ if (env.DB) {
       <small>Metadata only (last 50)</small>
     </div>
     <div class="stat-card">
-      <span>Hidden Posts</span>
+      <span>Hidden Pages</span>
       <strong>{hiddenCount}</strong>
-      <small>Instant reversible D1 overrides</small>
+      <small>{githubReady ? "GitHub Markdown editing connected" : "Instant D1 route overrides"}</small>
     </div>
   </section>
 
@@ -93,10 +95,10 @@ if (env.DB) {
       </a>
     )}
     {canManagePosts && (
-      <a class="quick-card" href="/admin/posts/">
-        <span class="badge yellow">Visibility</span>
-        <h3>Posts Visibility →</h3>
-        <p>Hide or restore any published Sanity or Markdown story immediately without waiting for a rebuild.</p>
+      <a class="quick-card" href="/admin/explorer/">
+        <span class="badge yellow">Finder &amp; CMS</span>
+        <h3>Site Explorer →</h3>
+        <p>Browse every page in a Finder-style tree, hide or restore any page instantaneously, and create, edit, or delete Markdown posts.</p>
       </a>
     )}
     <div class="quick-card" style="opacity:.75;cursor:default">

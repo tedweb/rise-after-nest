@@ -4,7 +4,7 @@ import {hasPermission} from "../lib/auth.ts";
 
 type Props = {
   title: string;
-  section?: "overview" | "roles" | "posts";
+  section?: "overview" | "roles" | "explorer" | "posts";
 };
 
 const {title, section = "overview"} = Astro.props;
@@ -47,8 +47,8 @@ const isDevAuth = user?.authMode === "dev";
             </a>
           )}
           {canManagePosts && (
-            <a href="/admin/posts/" aria-current={section === "posts" ? "page" : undefined}>
-              <span>Posts Visibility</span>
+            <a href="/admin/explorer/" aria-current={section === "explorer" || section === "posts" ? "page" : undefined}>
+              <span>Site Explorer</span>
             </a>
           )}
 

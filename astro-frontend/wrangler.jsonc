@@ -11,16 +11,22 @@
     "not_found_handling": "404-page",
     "binding": "ASSETS",
     "run_worker_first": [
-      "/admin",
-      "/admin/*",
-      "/api/*",
-      "/journal",
-      "/journal/*",
-      "/blog/*"
+      "/*",
+      "!/_astro/*",
+      "!/images/*",
+      "!/favicon.svg",
+      "!/og.png",
+      "!/robots.txt",
+      "!/file.svg",
+      "!/globe.svg",
+      "!/window.svg",
+      "!/sitemap*"
     ]
   },
   "vars": {
-    "EMAIL_DOMAIN": "riseafternest.com"
+    "EMAIL_DOMAIN": "riseafternest.com",
+    "GITHUB_REPO": "tedweb/rise-after-nest",
+    "GITHUB_BRANCH": "main"
   },
   "d1_databases": [
     {

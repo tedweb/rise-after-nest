@@ -2,12 +2,12 @@ import {handle} from "@astrojs/cloudflare/handler";
 import type {ForwardableEmailMessageLike, WorkerEnv} from "./lib/admin-types.ts";
 import {handleInboundEmail} from "./lib/email-router.ts";
 import {
-  extractBlogSlug,
-  filterHiddenJournalCards,
-  getHiddenPostSlugs,
-  isJournalPath,
-  isPostHidden,
-} from "./lib/post-visibility.ts";
+  filterHiddenCardsFromHtml,
+  getHiddenRoutePaths,
+  isProtectedRoute,
+  isRouteHidden,
+  normalizeRoutePath,
+} from "./lib/route-visibility.ts";
 
 async function serveNotFound(request: Request, env: WorkerEnv): Promise<Response> {
   if (env.ASSETS) {
@@ -25,7 +25,7 @@ async function serveNotFound(request: Request, env: WorkerEnv): Promise<Response
     }
   }
   return new Response(
-    "<!doctype html><html><head><title>Not Found</title></head><body><h1>404 — Off the map</h1><p><a href='/journal/'>Back to the travel journal</a></p></body></html>",
+    "<!doctype html><html><head><title>Not Found</title></head><body><h1>404 — Off the map</h1><p><a href='/'>Back to Rise After Nest</a></p></body></html>",
     {
       status: 404,
       headers: {
@@ -36,32 +36,53 @@ async function serveNotFound(request: Request, env: WorkerEnv): Promise<Response
   );
 }
 
+function shouldFilterCardsOnPath(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/journal" ||
+    pathname === "/journal/" ||
+    pathname === "/destinations" ||
+    pathname === "/destinations/"
+  );
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const workerEnv = env as unknown as WorkerEnv;
     const pathname = new URL(request.url).pathname;
 
-    if (workerEnv.DB && (request.method === "GET" || request.method === "HEAD")) {
-      const blogSlug = extractBlogSlug(pathname);
-      if (blogSlug) {
+    if (
+      workerEnv.DB &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      !pathname.startsWith("/admin") &&
+      !pathname.startsWith("/api/")
+    ) {
+      let normalized: string | null = null;
+      try {
+        normalized = normalizeRoutePath(pathname);
+      } catch {
+        normalized = null;
+      }
+
+      if (normalized && !isProtectedRoute(normalized)) {
         try {
-          if (await isPostHidden(workerEnv.DB, blogSlug)) {
+          if (await isRouteHidden(workerEnv.DB, normalized)) {
             return serveNotFound(request, workerEnv);
           }
         } catch (error) {
-          console.error("Failed checking hidden post state:", error);
+          console.error("Failed checking hidden route state:", error);
         }
       }
 
-      if (isJournalPath(pathname)) {
+      if (shouldFilterCardsOnPath(pathname)) {
         try {
-          const hiddenSlugs = await getHiddenPostSlugs(workerEnv.DB);
-          if (hiddenSlugs.size > 0) {
+          const hiddenPaths = await getHiddenRoutePaths(workerEnv.DB);
+          if (hiddenPaths.size > 0) {
             const response = await handle(request, env, ctx);
-            return filterHiddenJournalCards(response, hiddenSlugs);
+            return filterHiddenCardsFromHtml(response, hiddenPaths);
           }
         } catch (error) {
-          console.error("Failed filtering hidden journal cards:", error);
+          console.error("Failed filtering hidden cards:", error);
         }
       }
     }

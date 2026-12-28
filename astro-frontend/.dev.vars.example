@@ -14,3 +14,9 @@ ADMIN_BOOTSTRAP_EMAILS=admin@example.com
 # Cloudflare Email Routing Destination Addresses REST API — set as secrets in production
 # CF_ACCOUNT_ID=your-cloudflare-account-id
 # CF_API_TOKEN=your-scoped-email-routing-api-token
+
+# Optional: Fine-grained GitHub PAT for creating, editing, and deleting Markdown posts in Site Explorer
+# Scope strictly to tedweb/rise-after-nest -> Contents: Read and write
+# GITHUB_TOKEN=github_pat_...
+# Optional: URL to your deployed Sanity Studio for quick "Edit in Studio" links
+# SANITY_STUDIO_URL=https://rise-after-nest.sanity.studio

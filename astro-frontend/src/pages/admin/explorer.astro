@@ -1,0 +1,747 @@
+---
+import {env} from "cloudflare:workers";
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import {hasPermission} from "../../lib/auth.ts";
+import {getGitHubConfig, listGitHubMarkdownFiles} from "../../lib/github-content-api.ts";
+import {loadAllJournalPostsFresh} from "../../lib/journal.ts";
+import {listHiddenRoutes} from "../../lib/route-visibility.ts";
+import {buildSiteExplorerTree, type SiteExplorerStats} from "../../lib/site-map.ts";
+import type {SiteNode} from "../../lib/admin-types.ts";
+
+export const prerender = false;
+
+const user = Astro.locals.adminUser;
+const allowed = hasPermission(user, "posts");
+const github = getGitHubConfig(env);
+const sanityStudioUrl = env.SANITY_STUDIO_URL?.trim() || null;
+
+let initialTree: SiteNode | null = null;
+let initialStats: SiteExplorerStats = {
+  totalPages: 0,
+  hiddenCount: 0,
+  astroCount: 0,
+  sanityCount: 0,
+  markdownCount: 0,
+  deployingCount: 0,
+};
+let loadError: string | null = null;
+
+if (!allowed) {
+  Astro.response.status = 403;
+} else {
+  try {
+    const [posts, hiddenRoutes, githubFiles] = await Promise.all([
+      loadAllJournalPostsFresh(),
+      env.DB ? listHiddenRoutes(env.DB) : Promise.resolve([]),
+      github.configured
+        ? listGitHubMarkdownFiles(env).catch(err => {
+            console.warn("Unable to list GitHub Markdown files:", err);
+            return [];
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const built = buildSiteExplorerTree({
+      posts: posts.map(post => ({
+        slug: post.slug,
+        title: post.title,
+        excerpt: post.excerpt,
+        publishedAt: post.publishedAt,
+        source: post.source ?? "sanity",
+      })),
+      githubSlugs: githubFiles.map(file => file.slug),
+      hiddenRoutes,
+    });
+    initialTree = built.tree;
+    initialStats = built.stats;
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : "Failed to load site explorer.";
+  }
+}
+
+const initialPayload = JSON.stringify({
+  tree: initialTree,
+  stats: initialStats,
+  githubConfigured: github.configured,
+  githubRepo: github.repo,
+  githubBranch: github.branch,
+  sanityStudioUrl,
+});
+---
+
+<AdminLayout title="Site Explorer" section="explorer">
+  <header class="admin-header">
+    <div>
+      <p class="admin-kicker">FINDER · SITE MAP &amp; PAGE MANAGER</p>
+      <h1>Site Explorer</h1>
+      <p>
+        Browse every page on <code>riseafternest.com</code>, hide or restore any page instantaneously
+        (zero rebuild), and create, edit, or delete Markdown travel stories directly in GitHub.
+      </p>
+    </div>
+    {allowed && (
+      <div class="btn-row">
+        <button id="new-md-btn" class="btn primary" type="button" disabled={!github.configured}>
+          + New Markdown Post
+        </button>
+        <button id="refresh-tree-btn" class="btn" type="button">↻ Refresh</button>
+      </div>
+    )}
+  </header>
+
+  {!allowed ? (
+    <div class="alert error">
+      <strong>Access denied.</strong> Your assigned roles do not include the <code>posts</code> (Site Explorer) permission.
+    </div>
+  ) : (
+    <>
+      {!github.configured && (
+        <div class="alert warn">
+          <strong>GitHub Markdown editing is not connected yet.</strong>
+          You can browse the full site map and instantaneously hide/restore any page right now.
+          To enable creating, editing, and deleting Markdown posts from here, set a fine-grained
+          <code>GITHUB_TOKEN</code> secret (scoped to <code>{github.repo}</code> → Contents: Read &amp; write).
+        </div>
+      )}
+      {loadError && (
+        <div class="alert error">
+          <strong>Error loading Site Explorer:</strong> {loadError}
+        </div>
+      )}
+
+      <div id="explorer-banner" class="alert" hidden></div>
+
+      <section class="stat-grid" style="margin-bottom:1.25rem">
+        <div class="stat-card">
+          <span>Total Pages</span>
+          <strong id="stat-total">{initialStats.totalPages}</strong>
+          <small>Astro + Sanity + Markdown</small>
+        </div>
+        <div class="stat-card">
+          <span>Hidden Pages</span>
+          <strong id="stat-hidden">{initialStats.hiddenCount}</strong>
+          <small>Instant 404 overrides</small>
+        </div>
+        <div class="stat-card">
+          <span>Markdown Posts</span>
+          <strong id="stat-markdown">{initialStats.markdownCount}</strong>
+          <small>{github.configured ? "Editable via GitHub" : "Read-only until token set"}</small>
+        </div>
+        <div class="stat-card">
+          <span>Sanity / Astro</span>
+          <strong id="stat-other">{initialStats.sanityCount} / {initialStats.astroCount}</strong>
+          <small>CMS posts / static pages</small>
+        </div>
+      </section>
+
+      <div class="explorer-toolbar">
+        <input
+          id="explorer-search"
+          class="explorer-search"
+          type="search"
+          placeholder="Filter by title, slug, or path…"
+          aria-label="Filter pages"
+        />
+        <div class="explorer-filters" role="group" aria-label="Filter by status or source">
+          <button class="filter-chip active" data-filter="all" type="button">All</button>
+          <button class="filter-chip" data-filter="visible" type="button">Visible</button>
+          <button class="filter-chip" data-filter="hidden" type="button">Hidden</button>
+          <button class="filter-chip" data-filter="astro" type="button">Astro</button>
+          <button class="filter-chip" data-filter="sanity" type="button">Sanity</button>
+          <button class="filter-chip" data-filter="markdown" type="button">Markdown</button>
+        </div>
+      </div>
+
+      <section class="explorer-layout">
+        <div class="explorer-pane">
+          <div class="explorer-pane-head">
+            <span>Site Map</span>
+            <span id="tree-count">{initialStats.totalPages} items</span>
+          </div>
+          <div id="explorer-tree" class="explorer-tree" role="tree" aria-label="Website hierarchy"></div>
+        </div>
+
+        <div class="explorer-pane">
+          <div class="explorer-pane-head">
+            <span>Inspector</span>
+            <span id="inspector-kind" style="color:var(--ink-soft)">Select an item</span>
+          </div>
+          <div id="inspector-body" class="inspector-body">
+            <div class="empty-state">Select a page or folder in the left pane to inspect, preview, hide, or edit it.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Markdown Create / Edit Modal -->
+      <div id="md-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="md-modal-title">
+        <div class="modal-card">
+          <div class="card-header">
+            <div>
+              <p class="admin-kicker" id="md-modal-kicker">GITHUB MARKDOWN</p>
+              <h2 id="md-modal-title">New Markdown Post</h2>
+            </div>
+            <button id="md-close-btn" class="btn small" type="button">✕ Close</button>
+          </div>
+          <div id="md-error" class="alert error" hidden></div>
+          <form id="md-form">
+            <input type="hidden" id="md-mode" value="create" />
+            <input type="hidden" id="md-sha" value="" />
+            <div class="form-grid" style="grid-template-columns:1.2fr 1fr .8fr">
+              <div class="field">
+                <label for="md-title">Title</label>
+                <input id="md-title" type="text" maxlength="180" required placeholder="Before the First Boat" />
+              </div>
+              <div class="field">
+                <label for="md-slug">Slug (/blog/&lt;slug&gt;/)</label>
+                <input id="md-slug" type="text" required placeholder="before-the-first-boat" />
+              </div>
+              <div class="field">
+                <label for="md-date">Published Date</label>
+                <input id="md-date" type="text" required placeholder="2026-12-28" />
+              </div>
+            </div>
+            <div class="field" style="margin-top:.85rem">
+              <label for="md-excerpt">Excerpt</label>
+              <input id="md-excerpt" type="text" maxlength="400" required placeholder="A short summary shown on journal cards and search results." />
+            </div>
+            <div class="field" style="margin-top:.85rem">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem">
+                <label for="md-body">Markdown Body</label>
+                <div class="md-tabs">
+                  <button id="tab-write" class="filter-chip active" type="button">Write</button>
+                  <button id="tab-preview" class="filter-chip" type="button">Preview</button>
+                </div>
+              </div>
+              <textarea id="md-body" required placeholder="Write your travel story in Markdown..."></textarea>
+              <div id="md-preview" class="md-preview" hidden></div>
+            </div>
+            <div class="btn-row" style="margin-top:1.15rem;justify-content:space-between">
+              <small style="color:var(--ink-soft)">Commits directly to <code>{github.repo}</code> ({github.branch}) and triggers an automatic Cloudflare rebuild (~90s).</small>
+              <button id="md-save-btn" class="btn primary" type="submit">Save &amp; Publish</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <script is:inline id="explorer-data" type="application/json" set:html={initialPayload}></script>
+      <script is:inline>
+        const state = JSON.parse(document.getElementById("explorer-data").textContent || "{}");
+        const expandedFolders = new Set(["/", "/destinations/", "/blog/"]);
+        let selectedPath = "/";
+        let selectedKind = "page";
+        let activeFilter = "all";
+        let searchQuery = "";
+        let slugManuallyEdited = false;
+
+        const bannerEl = document.getElementById("explorer-banner");
+        const treeEl = document.getElementById("explorer-tree");
+        const treeCountEl = document.getElementById("tree-count");
+        const inspectorKindEl = document.getElementById("inspector-kind");
+        const inspectorBodyEl = document.getElementById("inspector-body");
+        const searchInput = document.getElementById("explorer-search");
+        const refreshBtn = document.getElementById("refresh-tree-btn");
+        const newMdBtn = document.getElementById("new-md-btn");
+
+        const modalEl = document.getElementById("md-modal");
+        const modalTitleEl = document.getElementById("md-modal-title");
+        const modalKickerEl = document.getElementById("md-modal-kicker");
+        const mdErrorEl = document.getElementById("md-error");
+        const mdForm = document.getElementById("md-form");
+        const mdMode = document.getElementById("md-mode");
+        const mdSha = document.getElementById("md-sha");
+        const mdTitle = document.getElementById("md-title");
+        const mdSlug = document.getElementById("md-slug");
+        const mdDate = document.getElementById("md-date");
+        const mdExcerpt = document.getElementById("md-excerpt");
+        const mdBody = document.getElementById("md-body");
+        const mdPreview = document.getElementById("md-preview");
+        const mdSaveBtn = document.getElementById("md-save-btn");
+        const tabWrite = document.getElementById("tab-write");
+        const tabPreview = document.getElementById("tab-preview");
+
+        function esc(value) {
+          return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        }
+
+        function showBanner(text, kind = "success") {
+          bannerEl.textContent = text;
+          bannerEl.className = `alert ${kind}`;
+          bannerEl.hidden = false;
+        }
+
+        function sourceBadge(source) {
+          if (source === "markdown") return `<span class="badge lavender">MD</span>`;
+          if (source === "sanity") return `<span class="badge yellow">Sanity</span>`;
+          if (source === "astro") return `<span class="badge green">Astro</span>`;
+          if (source === "orphan") return `<span class="badge muted">Orphan</span>`;
+          return `<span class="badge muted">Folder</span>`;
+        }
+
+        function matchesFilters(node) {
+          if (node.kind === "folder") return true;
+          if (activeFilter === "visible" && node.hidden) return false;
+          if (activeFilter === "hidden" && !node.hidden) return false;
+          if (activeFilter === "astro" && node.source !== "astro") return false;
+          if (activeFilter === "sanity" && node.source !== "sanity") return false;
+          if (activeFilter === "markdown" && node.source !== "markdown") return false;
+          if (searchQuery) {
+            const hay = `${node.title} ${node.path} ${node.name} ${node.slug || ""} ${node.source}`.toLowerCase();
+            if (!hay.includes(searchQuery)) return false;
+          }
+          return true;
+        }
+
+        function filterTree(node) {
+          if (node.kind === "page") return matchesFilters(node) ? node : null;
+          const children = (node.children || []).map(filterTree).filter(Boolean);
+          if (node.path === "/" || children.length > 0) {
+            return {...node, children};
+          }
+          return null;
+        }
+
+        function findNode(node, path, kind) {
+          if (!node) return null;
+          if (node.path === path && node.kind === kind) return node;
+          for (const child of node.children || []) {
+            const found = findNode(child, path, kind);
+            if (found) return found;
+          }
+          return null;
+        }
+
+        function countPages(node) {
+          if (!node) return 0;
+          if (node.kind === "page") return 1;
+          return (node.children || []).reduce((acc, c) => acc + countPages(c), 0);
+        }
+
+        function updateStats() {
+          const s = state.stats || {};
+          document.getElementById("stat-total").textContent = s.totalPages ?? 0;
+          document.getElementById("stat-hidden").textContent = s.hiddenCount ?? 0;
+          document.getElementById("stat-markdown").textContent = s.markdownCount ?? 0;
+          document.getElementById("stat-other").textContent = `${s.sanityCount ?? 0} / ${s.astroCount ?? 0}`;
+        }
+
+        function renderNodeRows(node, depth, lines) {
+          const isFolder = node.kind === "folder";
+          const isExpanded = expandedFolders.has(node.path) || Boolean(searchQuery) || activeFilter !== "all";
+          const isSelected = node.path === selectedPath && node.kind === selectedKind;
+          const indent = depth * 16;
+
+          const dot = !isFolder
+            ? node.deploying
+              ? `<span class="tree-dot deploying" title="Deploying"></span>`
+              : node.hidden
+                ? `<span class="tree-dot hidden" title="Hidden"></span>`
+                : `<span class="tree-dot live" title="Visible"></span>`
+            : "";
+
+          const icon = isFolder ? (isExpanded ? "📂" : "📁") : node.hidden ? "🚫" : "📄";
+          const chev = isFolder ? `<span class="tree-chevron">${isExpanded ? "▾" : "▸"}</span>` : `<span class="tree-chevron"></span>`;
+          const badge = isFolder
+            ? `<span class="badge muted">${countPages(node)}</span>`
+            : sourceBadge(node.source);
+
+          lines.push(
+            `<button type="button" class="tree-row ${isSelected ? "selected" : ""} ${node.hidden ? "is-hidden" : ""}" style="padding-left:${indent + 8}px" data-path="${esc(node.path)}" data-kind="${esc(node.kind)}">
+              <span class="tree-row-main">${chev}<span>${icon}</span><span class="tree-label">${esc(node.name)}</span></span>
+              <span class="tree-meta">${dot}${badge}</span>
+            </button>`,
+          );
+
+          if (isFolder && isExpanded) {
+            for (const child of node.children || []) {
+              renderNodeRows(child, depth + 1, lines);
+            }
+          }
+        }
+
+        function renderTree() {
+          if (!state.tree) {
+            treeEl.innerHTML = `<div class="empty-state">Unable to load site map.</div>`;
+            return;
+          }
+          const filtered = filterTree(state.tree);
+          const count = countPages(filtered);
+          treeCountEl.textContent = `${count} ${count === 1 ? "page" : "pages"}`;
+          const lines = [];
+          renderNodeRows(filtered, 0, lines);
+          treeEl.innerHTML = lines.join("") || `<div class="empty-state">No matching pages.</div>`;
+
+          treeEl.querySelectorAll(".tree-row").forEach(btn => {
+            btn.addEventListener("click", () => {
+              const p = btn.dataset.path;
+              const k = btn.dataset.kind;
+              if (k === "folder" && selectedPath === p && selectedKind === "folder") {
+                if (expandedFolders.has(p)) expandedFolders.delete(p);
+                else expandedFolders.add(p);
+              } else if (k === "folder") {
+                expandedFolders.add(p);
+              }
+              selectedPath = p;
+              selectedKind = k;
+              renderTree();
+              renderInspector();
+            });
+          });
+        }
+
+        function renderInspector() {
+          const node = findNode(state.tree, selectedPath, selectedKind);
+          if (!node) {
+            inspectorKindEl.textContent = "Select an item";
+            inspectorBodyEl.innerHTML = `<div class="empty-state">Select a page or folder in the left pane to inspect it.</div>`;
+            return;
+          }
+
+          if (node.kind === "folder") {
+            inspectorKindEl.textContent = "Folder";
+            const children = node.children || [];
+            const rows = children.map(c =>
+              `<li><button type="button" class="btn small js-jump" data-path="${esc(c.path)}" data-kind="${esc(c.kind)}">${c.kind === "folder" ? "📁" : "📄"} ${esc(c.name)}</button> ${c.kind === "page" ? sourceBadge(c.source) : ""}</li>`,
+            ).join("");
+            inspectorBodyEl.innerHTML = `
+              <div class="inspector-top">
+                <div>
+                  <span class="badge muted">Folder</span>
+                  <h2>${esc(node.title)}</h2>
+                  <span class="inspector-url">${esc(node.path)}</span>
+                </div>
+                ${node.path === "/blog/" ? `<button type="button" class="btn primary small" id="folder-new-md" ${state.githubConfigured ? "" : "disabled"}>+ New Markdown Post</button>` : ""}
+              </div>
+              <p style="color:var(--ink-soft);font-size:.88rem">Contains <strong>${countPages(node)}</strong> page(s).</p>
+              <ul style="list-style:none;padding:0;margin:1rem 0 0;display:flex;flex-direction:column;gap:.5rem">${rows || `<li class="empty-state">Empty folder</li>`}</ul>
+            `;
+            inspectorBodyEl.querySelectorAll(".js-jump").forEach(b => {
+              b.addEventListener("click", () => {
+                selectedPath = b.dataset.path;
+                selectedKind = b.dataset.kind;
+                expandedFolders.add(node.path);
+                renderTree();
+                renderInspector();
+              });
+            });
+            document.getElementById("folder-new-md")?.addEventListener("click", openCreateModal);
+            return;
+          }
+
+          inspectorKindEl.textContent = node.source === "astro" ? "Static Astro Page" : node.source === "sanity" ? "Sanity CMS Post" : node.source === "markdown" ? "Markdown Post" : "Orphaned Override";
+
+          const statusPill = node.deploying
+            ? `<span class="badge yellow">Deploying</span>`
+            : node.hidden
+              ? `<span class="badge coral">Hidden (404)</span>`
+              : `<span class="badge green">Live</span>`;
+
+          const sanityEditBtn = node.source === "sanity" && state.sanityStudioUrl
+            ? `<a class="btn small" href="${esc(state.sanityStudioUrl)}" target="_blank" rel="noreferrer">Edit in Sanity Studio ↗</a>`
+            : "";
+
+          const markdownActions = node.source === "markdown"
+            ? `<button type="button" class="btn small" id="btn-edit-md" ${state.githubConfigured ? "" : "disabled"}>✎ Edit Markdown</button>
+               <button type="button" class="btn small danger" id="btn-delete-md" ${state.githubConfigured ? "" : "disabled"}>Delete</button>`
+            : "";
+
+          const visibilityBlock = node.protected
+            ? `<span class="badge muted">🔒 Protected — Homepage cannot be hidden</span>`
+            : node.hidden
+              ? `<button type="button" class="btn primary small" id="btn-restore">Restore Page</button>`
+              : `<div class="btn-row">
+                   <input id="hide-reason" class="reason-input" type="text" maxlength="240" placeholder="Optional reason for hiding" style="width:240px" />
+                   <button type="button" class="btn danger small" id="btn-hide">Hide Immediately</button>
+                 </div>`;
+
+          const previewSection = node.deploying
+            ? `<div class="preview-box"><div class="preview-hidden-msg" style="background:#fef3d2;color:#6e4f00">Committed to GitHub — waiting for Cloudflare Workers Build (~90s) before preview is live.</div></div>`
+            : node.hidden
+              ? `<div class="preview-box"><div class="preview-hidden-msg"><strong>This page is currently hidden.</strong><br/>Visitors requesting <code>${esc(node.path)}</code> receive HTTP <code>404</code>.</div></div>`
+              : `<div class="preview-box">
+                   <div class="preview-bar">
+                     <span>Live Preview · ${esc(node.path)}</span>
+                     <a href="${esc(node.path)}" target="_blank" rel="noreferrer">Open in new tab ↗</a>
+                   </div>
+                   <iframe class="preview-frame" src="${esc(node.path)}" loading="lazy" title="Preview of ${esc(node.title)}"></iframe>
+                 </div>`;
+
+          inspectorBodyEl.innerHTML = `
+            <div class="inspector-top">
+              <div>
+                <div class="btn-row">${sourceBadge(node.source)} ${statusPill}</div>
+                <h2>${esc(node.title)}</h2>
+                <a class="inspector-url" href="${esc(node.path)}" target="_blank" rel="noreferrer">${esc(node.path)} ↗</a>
+              </div>
+            </div>
+
+            ${node.excerpt ? `<p style="font-size:.9rem;color:var(--ink-soft);margin:0 0 1rem;line-height:1.55">${esc(node.excerpt)}</p>` : ""}
+
+            <dl class="inspector-meta-grid">
+              <div><dt>Source File / Ref</dt><dd class="mono">${esc(node.sourceRef || "—")}</dd></div>
+              <div><dt>Published</dt><dd class="mono">${node.publishedAt ? esc(node.publishedAt.slice(0, 10)) : "—"}</dd></div>
+              ${node.hidden ? `<div><dt>Hidden By</dt><dd>${esc(node.hiddenBy || "—")}</dd></div><div><dt>Hidden Reason</dt><dd>${esc(node.hiddenReason || "—")}</dd></div>` : ""}
+            </dl>
+
+            <div class="inspector-actions">
+              <div>${visibilityBlock}</div>
+              ${(markdownActions || sanityEditBtn) ? `<div class="btn-row">${markdownActions} ${sanityEditBtn}</div>` : ""}
+              ${node.source === "astro" ? `<small style="color:var(--ink-soft)">Astro pages can be hidden instantaneously here. Content edits happen in Git so deployments stay safe.</small>` : ""}
+              ${node.source === "sanity" && !state.sanityStudioUrl ? `<small style="color:var(--ink-soft)">Sanity stories can be hidden instantaneously here. Edit content in Sanity Studio (set <code>SANITY_STUDIO_URL</code> for a direct link).</small>` : ""}
+            </div>
+
+            ${previewSection}
+          `;
+
+          document.getElementById("btn-hide")?.addEventListener("click", async () => {
+            const reason = document.getElementById("hide-reason")?.value.trim() || undefined;
+            await updateVisibility(node.path, true, reason);
+          });
+          document.getElementById("btn-restore")?.addEventListener("click", async () => {
+            await updateVisibility(node.path, false);
+          });
+          document.getElementById("btn-edit-md")?.addEventListener("click", () => openEditModal(node.slug));
+          document.getElementById("btn-delete-md")?.addEventListener("click", () => confirmDeleteMarkdown(node.slug, node.title));
+        }
+
+        async function updateVisibility(path, hidden, reason) {
+          try {
+            const res = await fetch("/api/admin/explorer/visibility", {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({path, hidden, reason}),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Failed to update visibility.", "error");
+              return;
+            }
+            showBanner(hidden ? `Hidden ${path} — visitors now see 404.` : `Restored ${path} — now live again.`);
+            await refreshTree();
+          } catch {
+            showBanner("Network error updating page visibility.", "error");
+          }
+        }
+
+        async function refreshTree() {
+          refreshBtn.disabled = true;
+          try {
+            const res = await fetch("/api/admin/explorer/tree");
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Failed to refresh site map.", "error");
+              return;
+            }
+            state.tree = data.tree;
+            state.stats = data.stats;
+            state.githubConfigured = data.githubConfigured;
+            state.sanityStudioUrl = data.sanityStudioUrl;
+            updateStats();
+            renderTree();
+            renderInspector();
+          } catch {
+            showBanner("Network error refreshing site map.", "error");
+          } finally {
+            refreshBtn.disabled = false;
+          }
+        }
+
+        function slugify(value) {
+          return value
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .replace(/-{2,}/g, "-");
+        }
+
+        function renderSimpleMarkdown(md) {
+          const lines = esc(md).split("\n");
+          const out = [];
+          let inList = false;
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) {
+              if (inList) { out.push("</ul>"); inList = false; }
+              continue;
+            }
+            if (/^###\s+/.test(trimmed)) out.push(`<h3>${trimmed.replace(/^###\s+/, "")}</h3>`);
+            else if (/^##\s+/.test(trimmed)) out.push(`<h2>${trimmed.replace(/^##\s+/, "")}</h2>`);
+            else if (/^#\s+/.test(trimmed)) out.push(`<h1>${trimmed.replace(/^#\s+/, "")}</h1>`);
+            else if (/^&gt;\s?/.test(trimmed)) out.push(`<blockquote>${trimmed.replace(/^&gt;\s?/, "")}</blockquote>`);
+            else if (/^[-*]\s+/.test(trimmed)) {
+              if (!inList) { out.push("<ul>"); inList = true; }
+              out.push(`<li>${trimmed.replace(/^[-*]\s+/, "")}</li>`);
+            } else {
+              if (inList) { out.push("</ul>"); inList = false; }
+              const formatted = trimmed
+                .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+                .replace(/\*(.+?)\*/g, "<em>$1</em>")
+                .replace(/`([^`]+)`/g, "<code>$1</code>");
+              out.push(`<p>${formatted}</p>`);
+            }
+          }
+          if (inList) out.push("</ul>");
+          return out.join("") || `<p style="color:#6c7d76">Nothing to preview yet.</p>`;
+        }
+
+        function setEditorTab(tab) {
+          const isPreview = tab === "preview";
+          tabWrite.classList.toggle("active", !isPreview);
+          tabPreview.classList.toggle("active", isPreview);
+          mdBody.hidden = isPreview;
+          mdPreview.hidden = !isPreview;
+          if (isPreview) mdPreview.innerHTML = renderSimpleMarkdown(mdBody.value);
+        }
+
+        function openCreateModal() {
+          mdErrorEl.hidden = true;
+          mdMode.value = "create";
+          mdSha.value = "";
+          mdSlug.disabled = false;
+          slugManuallyEdited = false;
+          mdTitle.value = "";
+          mdSlug.value = "";
+          mdDate.value = new Date().toISOString().slice(0, 10);
+          mdExcerpt.value = "";
+          mdBody.value = "";
+          modalKickerEl.textContent = "NEW GITHUB MARKDOWN POST";
+          modalTitleEl.textContent = "New Markdown Post";
+          mdSaveBtn.textContent = "Publish to GitHub";
+          setEditorTab("write");
+          modalEl.hidden = false;
+          mdTitle.focus();
+        }
+
+        async function openEditModal(slug) {
+          mdErrorEl.hidden = true;
+          try {
+            const res = await fetch(`/api/admin/explorer/markdown/${encodeURIComponent(slug)}`);
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Unable to load Markdown file from GitHub.", "error");
+              return;
+            }
+            const p = data.post;
+            mdMode.value = "edit";
+            mdSha.value = p.sha;
+            mdTitle.value = p.title;
+            mdSlug.value = p.slug;
+            mdSlug.disabled = true;
+            mdDate.value = p.publishedAt;
+            mdExcerpt.value = p.excerpt;
+            mdBody.value = p.body;
+            modalKickerEl.textContent = `EDITING · ${p.path}`;
+            modalTitleEl.textContent = `Edit: ${p.title}`;
+            mdSaveBtn.textContent = "Commit Changes";
+            setEditorTab("write");
+            modalEl.hidden = false;
+          } catch {
+            showBanner("Network error loading Markdown post.", "error");
+          }
+        }
+
+        async function confirmDeleteMarkdown(slug, title) {
+          if (!window.confirm(`Permanently delete "${title}" (${slug}.md) from GitHub?\n\nThis commits a deletion to ${state.githubBranch} and triggers a rebuild.`)) return;
+          try {
+            const res = await fetch(`/api/admin/explorer/markdown/${encodeURIComponent(slug)}`, {
+              method: "DELETE",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({}),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              showBanner(data.error || "Failed to delete Markdown post.", "error");
+              return;
+            }
+            selectedPath = "/blog/";
+            selectedKind = "folder";
+            showBanner(`Deleted ${slug}.md from GitHub. Cloudflare will rebuild shortly.`);
+            await refreshTree();
+          } catch {
+            showBanner("Network error deleting Markdown post.", "error");
+          }
+        }
+
+        mdTitle?.addEventListener("input", () => {
+          if (mdMode.value === "create" && !slugManuallyEdited) {
+            mdSlug.value = slugify(mdTitle.value);
+          }
+        });
+        mdSlug?.addEventListener("input", () => { slugManuallyEdited = true; });
+        tabWrite?.addEventListener("click", () => setEditorTab("write"));
+        tabPreview?.addEventListener("click", () => setEditorTab("preview"));
+        document.getElementById("md-close-btn")?.addEventListener("click", () => { modalEl.hidden = true; });
+        newMdBtn?.addEventListener("click", openCreateModal);
+        refreshBtn?.addEventListener("click", refreshTree);
+
+        searchInput?.addEventListener("input", () => {
+          searchQuery = searchInput.value.trim().toLowerCase();
+          renderTree();
+        });
+        document.querySelectorAll("[data-filter]").forEach(chip => {
+          chip.addEventListener("click", () => {
+            document.querySelectorAll("[data-filter]").forEach(c => c.classList.remove("active"));
+            chip.classList.add("active");
+            activeFilter = chip.dataset.filter;
+            renderTree();
+          });
+        });
+
+        mdForm?.addEventListener("submit", async event => {
+          event.preventDefault();
+          mdErrorEl.hidden = true;
+          mdSaveBtn.disabled = true;
+          const isEdit = mdMode.value === "edit";
+          const slug = mdSlug.value.trim().toLowerCase();
+          const url = isEdit
+            ? `/api/admin/explorer/markdown/${encodeURIComponent(slug)}`
+            : "/api/admin/explorer/markdown";
+          const method = isEdit ? "PUT" : "POST";
+          const payload = {
+            slug,
+            title: mdTitle.value.trim(),
+            excerpt: mdExcerpt.value.trim(),
+            publishedAt: mdDate.value.trim(),
+            body: mdBody.value,
+            ...(isEdit ? {sha: mdSha.value} : {}),
+          };
+          try {
+            const res = await fetch(url, {
+              method,
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              mdErrorEl.textContent = data.error || "Failed to save Markdown post.";
+              mdErrorEl.hidden = false;
+              return;
+            }
+            modalEl.hidden = true;
+            selectedPath = data.path;
+            selectedKind = "page";
+            expandedFolders.add("/blog/");
+            showBanner(
+              isEdit
+                ? `Committed updates to ${data.repoPath}. Cloudflare will rebuild shortly.`
+                : `Published ${data.repoPath} to GitHub. Cloudflare will rebuild shortly (~90s).`,
+            );
+            await refreshTree();
+          } catch {
+            mdErrorEl.textContent = "Network error saving Markdown post.";
+            mdErrorEl.hidden = false;
+          } finally {
+            mdSaveBtn.disabled = false;
+          }
+        });
+
+        updateStats();
+        renderTree();
+        renderInspector();
+      </script>
+    </>
+  )}
+</AdminLayout>

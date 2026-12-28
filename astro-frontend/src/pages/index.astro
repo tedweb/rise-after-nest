@@ -32,7 +32,7 @@ import {destinations} from "../lib/site";
     <section class="home-destinations page-section coral-section">
       <header class="section-intro"><span class="kicker">EXPLORE BY PLACE</span><h2>Postcards from<br/>somewhere new.</h2></header>
       <div class="destination-grid">
-        {destinations.map((place, index) => <a class:list={["destination-card", {tilted:index % 2}]} href={`/destinations/${place.slug}/`}><img src={place.image} alt={`${place.name}, ${place.country}`} loading="lazy"/><span class="destination-stamp">{place.stamp}</span><div><small>{place.country}</small><h3>{place.name}</h3><p>{place.note}</p><b>Open the postcard ↗</b></div></a>)}
+        {destinations.map((place, index) => <a class:list={["destination-card", {tilted:index % 2}]} href={`/destinations/${place.slug}/`} data-route-path={`/destinations/${place.slug}/`}><img src={place.image} alt={`${place.name}, ${place.country}`} loading="lazy"/><span class="destination-stamp">{place.stamp}</span><div><small>{place.country}</small><h3>{place.name}</h3><p>{place.note}</p><b>Open the postcard ↗</b></div></a>)}
       </div>
       <a class="text-button" href="/destinations/">See every destination →</a>
     </section>

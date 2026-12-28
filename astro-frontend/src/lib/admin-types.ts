@@ -15,8 +15,8 @@ export const PERMISSION_LABELS: Record<AdminPermission, {label: string; descript
     description: "Manage roles, @riseafternest.com aliases, verification, and inbound email logs.",
   },
   posts: {
-    label: "Posts",
-    description: "Hide or restore published Sanity and Markdown stories instantaneously.",
+    label: "Site Explorer",
+    description: "Visualize the site map, hide or restore any page, and create, edit, or delete Markdown posts.",
   },
   inbox: {
     label: "Inbox",
@@ -123,6 +123,10 @@ export interface WorkerEnv {
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
   DEV_ADMIN_EMAIL?: string;
+  GITHUB_TOKEN?: string;
+  GITHUB_REPO?: string;
+  GITHUB_BRANCH?: string;
+  SANITY_STUDIO_URL?: string;
 }
 
 export interface RoleRecord {
@@ -158,6 +162,36 @@ export interface HiddenPostRecord {
   reason: string | null;
   hiddenBy: string;
   hiddenAt: string;
+}
+
+export interface HiddenRouteRecord {
+  path: string;
+  reason: string | null;
+  hiddenBy: string;
+  hiddenAt: string;
+}
+
+export type SiteNodeSource = "astro" | "sanity" | "markdown" | "orphan" | "folder";
+
+export interface SiteNode {
+  path: string;
+  name: string;
+  title: string;
+  kind: "folder" | "page";
+  source: SiteNodeSource;
+  sourceRef?: string;
+  excerpt?: string;
+  publishedAt?: string;
+  slug?: string;
+  hidden: boolean;
+  hiddenReason?: string | null;
+  hiddenBy?: string | null;
+  hiddenAt?: string | null;
+  protected?: boolean;
+  editable: boolean;
+  deletable: boolean;
+  deploying?: boolean;
+  children?: SiteNode[];
 }
 
 export interface AdminIdentity {

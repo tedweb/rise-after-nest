@@ -1,11 +1,11 @@
 import type {D1DatabaseLike, HiddenPostRecord} from "./admin-types.ts";
-
-interface HiddenPostRow {
-  slug: string;
-  reason: string | null;
-  hidden_by: string;
-  hidden_at: string;
-}
+import {
+  filterHiddenCardsFromHtml,
+  hideRoute,
+  isRouteHidden,
+  listHiddenRoutes,
+  restoreRoute,
+} from "./route-visibility.ts";
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -17,35 +17,39 @@ export function isValidPostSlug(slug: string): boolean {
   return SLUG_RE.test(normalizeSlug(slug));
 }
 
-function mapHiddenRow(row: HiddenPostRow): HiddenPostRecord {
-  return {
-    slug: row.slug,
-    reason: row.reason,
-    hiddenBy: row.hidden_by,
-    hiddenAt: row.hidden_at,
-  };
+function toBlogPath(slug: string): string {
+  return `/blog/${normalizeSlug(slug)}/`;
+}
+
+function extractSlugFromBlogPath(path: string): string | null {
+  const match = path.match(/^\/blog\/([^/]+)\/$/i);
+  return match?.[1] ? match[1].toLowerCase() : null;
 }
 
 export async function listHiddenPosts(db: D1DatabaseLike): Promise<HiddenPostRecord[]> {
-  const {results} = await db
-    .prepare("SELECT slug, reason, hidden_by, hidden_at FROM hidden_posts ORDER BY hidden_at DESC")
-    .all<HiddenPostRow>();
-  return results.map(mapHiddenRow);
+  const routes = await listHiddenRoutes(db);
+  const posts: HiddenPostRecord[] = [];
+  for (const route of routes) {
+    const slug = extractSlugFromBlogPath(route.path);
+    if (slug) {
+      posts.push({
+        slug,
+        reason: route.reason,
+        hiddenBy: route.hiddenBy,
+        hiddenAt: route.hiddenAt,
+      });
+    }
+  }
+  return posts;
 }
 
 export async function getHiddenPostSlugs(db: D1DatabaseLike): Promise<Set<string>> {
-  const {results} = await db
-    .prepare("SELECT slug FROM hidden_posts")
-    .all<{slug: string}>();
-  return new Set(results.map(row => normalizeSlug(row.slug)));
+  const posts = await listHiddenPosts(db);
+  return new Set(posts.map(p => p.slug));
 }
 
 export async function isPostHidden(db: D1DatabaseLike, slug: string): Promise<boolean> {
-  const row = await db
-    .prepare("SELECT slug FROM hidden_posts WHERE slug = ?")
-    .bind(normalizeSlug(slug))
-    .first<{slug: string}>();
-  return Boolean(row);
+  return isRouteHidden(db, toBlogPath(slug));
 }
 
 export async function hidePost(
@@ -56,31 +60,21 @@ export async function hidePost(
   if (!isValidPostSlug(slug)) {
     throw new Error("Invalid post slug.");
   }
-  const reason = input.reason?.trim() ? input.reason.trim().slice(0, 240) : null;
-  const hiddenBy = input.hiddenBy.trim().toLowerCase();
-  const hiddenAt = new Date().toISOString();
-
-  await db
-    .prepare(
-      `INSERT INTO hidden_posts (slug, reason, hidden_by, hidden_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(slug) DO UPDATE SET
-         reason = excluded.reason,
-         hidden_by = excluded.hidden_by,
-         hidden_at = excluded.hidden_at`,
-    )
-    .bind(slug, reason, hiddenBy, hiddenAt)
-    .run();
-
-  return {slug, reason, hiddenBy, hiddenAt};
+  const record = await hideRoute(db, {
+    path: toBlogPath(slug),
+    reason: input.reason,
+    hiddenBy: input.hiddenBy,
+  });
+  return {
+    slug,
+    reason: record.reason,
+    hiddenBy: record.hiddenBy,
+    hiddenAt: record.hiddenAt,
+  };
 }
 
 export async function restorePost(db: D1DatabaseLike, slug: string): Promise<boolean> {
-  const result = await db
-    .prepare("DELETE FROM hidden_posts WHERE slug = ?")
-    .bind(normalizeSlug(slug))
-    .run();
-  return (result.meta?.changes ?? 0) > 0;
+  return restoreRoute(db, toBlogPath(slug));
 }
 
 export function extractBlogSlug(pathname: string): string | null {
@@ -97,55 +91,10 @@ export function isJournalPath(pathname: string): boolean {
   return pathname === "/journal" || pathname === "/journal/";
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function stripHiddenArticlesFromHtml(html: string, hiddenSlugs: Set<string>): string {
-  let output = html;
-  for (const slug of hiddenSlugs) {
-    const escaped = escapeRegExp(slug);
-    const re = new RegExp(
-      `<article\\b[^>]*data-post-slug=["']${escaped}["'][^>]*>[\\s\\S]*?<\\/article>`,
-      "gi",
-    );
-    output = output.replace(re, "");
-  }
-  return output;
-}
-
 export async function filterHiddenJournalCards(
   response: Response,
   hiddenSlugs: Set<string>,
 ): Promise<Response> {
-  if (hiddenSlugs.size === 0 || !response.ok) return response;
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.includes("text/html")) return response;
-
-  const headers = new Headers(response.headers);
-  headers.set("Cache-Control", "no-store");
-
-  if (typeof HTMLRewriter !== "undefined") {
-    const rewriter = new HTMLRewriter().on("article[data-post-slug]", {
-      element(element) {
-        const slug = element.getAttribute("data-post-slug")?.toLowerCase();
-        if (slug && hiddenSlugs.has(slug)) {
-          element.remove();
-        }
-      },
-    });
-    const transformed = rewriter.transform(response);
-    return new Response(transformed.body, {
-      status: transformed.status,
-      statusText: transformed.statusText,
-      headers,
-    });
-  }
-
-  const html = await response.text();
-  return new Response(stripHiddenArticlesFromHtml(html, hiddenSlugs), {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+  const hiddenPaths = new Set([...hiddenSlugs].map(slug => toBlogPath(slug)));
+  return filterHiddenCardsFromHtml(response, hiddenPaths);
 }

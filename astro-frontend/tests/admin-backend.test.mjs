@@ -30,6 +30,26 @@ import {
   restorePost,
 } from "../src/lib/post-visibility.ts";
 import {
+  filterHiddenCardsFromHtml,
+  getHiddenRoutePaths,
+  hideRoute,
+  isProtectedRoute,
+  isRouteHidden,
+  listHiddenRoutes,
+  normalizeRoutePath,
+  restoreRoute,
+} from "../src/lib/route-visibility.ts";
+import {
+  decodeUtf8Base64,
+  deleteGitHubMarkdownPost,
+  encodeUtf8Base64,
+  isValidIsoDateOrDatetime,
+  parseMarkdownPost,
+  saveGitHubMarkdownPost,
+  serializeMarkdownPost,
+} from "../src/lib/github-content-api.ts";
+import {buildSiteExplorerTree} from "../src/lib/site-map.ts";
+import {
   createRole,
   deleteRole,
   getRoleById,
@@ -47,6 +67,7 @@ function createFakeD1() {
   const roles = new Map();
   const emailLogs = [];
   const hiddenPosts = new Map();
+  const hiddenRoutes = new Map();
 
   function exec(sql, params) {
     const q = sql.replace(/\s+/g, " ").trim();
@@ -233,6 +254,32 @@ function createFakeD1() {
 
     if (q === "DELETE FROM hidden_posts WHERE slug = ?") {
       const existed = hiddenPosts.delete(params[0]);
+      return {results: [], success: true, meta: {changes: existed ? 1 : 0}};
+    }
+
+    if (q.startsWith("INSERT INTO hidden_routes")) {
+      const [path, reason, hidden_by, hidden_at] = params;
+      hiddenRoutes.set(path, {path, reason, hidden_by, hidden_at});
+      return {results: [], success: true, meta: {changes: 1}};
+    }
+
+    if (q === "SELECT path, reason, hidden_by, hidden_at FROM hidden_routes ORDER BY hidden_at DESC") {
+      const results = [...hiddenRoutes.values()].sort((a, b) => b.hidden_at.localeCompare(a.hidden_at));
+      return {results, success: true};
+    }
+
+    if (q === "SELECT path FROM hidden_routes") {
+      const results = [...hiddenRoutes.values()].map(r => ({path: r.path}));
+      return {results, success: true};
+    }
+
+    if (q === "SELECT path FROM hidden_routes WHERE path = ?") {
+      const row = hiddenRoutes.get(params[0]);
+      return {results: row ? [{path: row.path}] : [], success: true};
+    }
+
+    if (q === "DELETE FROM hidden_routes WHERE path = ?") {
+      const existed = hiddenRoutes.delete(params[0]);
       return {results: [], success: true, meta: {changes: existed ? 1 : 0}};
     }
 
@@ -701,4 +748,132 @@ test("inbound email relay prefixes subject, sets Reply-To, preserves attachments
   assert.equal(logs.length, 3);
   assert.ok(logs.every(l => l.status === "forwarded"));
   assert.ok(logs.some(l => l.subject === "[Rise After Nest · Admin] Question about Nassau"));
+});
+
+test("route visibility protects core paths, hides any route, and strips destination cards", async () => {
+  const db = createFakeD1();
+  assert.equal(normalizeRoutePath("/Destinations/Key-Largo"), "/destinations/key-largo/");
+  assert.equal(normalizeRoutePath("/"), "/");
+  assert.throws(() => normalizeRoutePath("/../secret"));
+  assert.equal(isProtectedRoute("/"), true);
+  assert.equal(isProtectedRoute("/admin/explorer/"), true);
+  assert.equal(isProtectedRoute("/api/admin/roles"), true);
+  assert.equal(isProtectedRoute("/destinations/key-largo/"), false);
+
+  await assert.rejects(
+    () => hideRoute(db, {path: "/", hiddenBy: "mrtedweb@gmail.com"}),
+    /protected/,
+  );
+
+  await hideRoute(db, {path: "/destinations/key-largo", reason: "Rewriting tips", hiddenBy: "mrtedweb@gmail.com"});
+  assert.equal(await isRouteHidden(db, "/destinations/key-largo/"), true);
+  assert.equal((await listHiddenRoutes(db))[0].reason, "Rewriting tips");
+
+  const destHtml = new Response(
+    `<div class="destination-grid">
+      <a class="destination-card" href="/destinations/nassau/" data-route-path="/destinations/nassau/"><h3>Nassau</h3></a>
+      <a class="destination-card" href="/destinations/key-largo/" data-route-path="/destinations/key-largo/"><h3>Key Largo</h3></a>
+    </div>`,
+    {status: 200, headers: {"Content-Type": "text/html; charset=utf-8"}},
+  );
+  const filtered = await filterHiddenCardsFromHtml(destHtml, await getHiddenRoutePaths(db));
+  const out = await filtered.text();
+  assert.equal(filtered.headers.get("Cache-Control"), "no-store");
+  assert.match(out, /Nassau/);
+  assert.doesNotMatch(out, /Key Largo/);
+
+  assert.equal(await restoreRoute(db, "/destinations/key-largo/"), true);
+  assert.equal(await isRouteHidden(db, "/destinations/key-largo/"), false);
+});
+
+test("GitHub Markdown helper validates dates, round-trips UTF-8, saves, and deletes", async () => {
+  const sample = "Sunset over Nassau — “magic” 🌅";
+  assert.equal(decodeUtf8Base64(encodeUtf8Base64(sample)), sample);
+
+  assert.equal(isValidIsoDateOrDatetime("2026-12-28"), true);
+  assert.equal(isValidIsoDateOrDatetime("2026-12-28T12:00:00Z"), true);
+  assert.equal(isValidIsoDateOrDatetime("2026-02-31"), false);
+  assert.equal(isValidIsoDateOrDatetime("not-a-date"), false);
+
+  const md = serializeMarkdownPost({
+    title: 'Before the "First" Boat',
+    excerpt: "Early morning at the harbor 🌅.",
+    publishedAt: "2026-12-28",
+    body: "## At the pier\n\nQuiet water.",
+  });
+  const parsed = parseMarkdownPost(md);
+  assert.equal(parsed.title, 'Before the "First" Boat');
+  assert.equal(parsed.excerpt, "Early morning at the harbor 🌅.");
+  assert.equal(parsed.publishedAt, "2026-12-28");
+  assert.match(parsed.body, /## At the pier/);
+
+  assert.throws(
+    () => serializeMarkdownPost({title: "Bad", excerpt: "Date", publishedAt: "2026-02-31", body: "Hello"}),
+    /valid YYYY-MM-DD/,
+  );
+
+  const calls = [];
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({url: String(url), method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : null});
+    if (init.method === "PUT") {
+      return new Response(
+        JSON.stringify({
+          content: {sha: "new-sha-1", path: "astro-frontend/src/content/posts/hello-harbor.md"},
+          commit: {sha: "commit-abc", html_url: "https://github.com/tedweb/rise-after-nest/commit/commit-abc"},
+        }),
+      );
+    }
+    if (init.method === "DELETE") {
+      return new Response(
+        JSON.stringify({commit: {sha: "commit-del", html_url: "https://github.com/tedweb/rise-after-nest/commit/commit-del"}}),
+      );
+    }
+    return new Response("Not found", {status: 404});
+  };
+
+  const env = {GITHUB_TOKEN: "ghp_test", GITHUB_REPO: "tedweb/rise-after-nest", GITHUB_BRANCH: "main"};
+  const saved = await saveGitHubMarkdownPost(
+    env,
+    {slug: "hello-harbor", title: "Hello Harbor", excerpt: "First note", publishedAt: "2026-12-28", body: "Hello world!"},
+    fakeFetch,
+  );
+  assert.equal(saved.sha, "new-sha-1");
+  assert.equal(saved.commitSha, "commit-abc");
+  assert.equal(calls[0].method, "PUT");
+  assert.match(calls[0].url, /astro-frontend\/src\/content\/posts\/hello-harbor\.md$/);
+
+  const deleted = await deleteGitHubMarkdownPost(env, {slug: "hello-harbor", sha: "new-sha-1"}, fakeFetch);
+  assert.equal(deleted.commitSha, "commit-del");
+  assert.equal(calls[1].method, "DELETE");
+  assert.equal(calls[1].body.sha, "new-sha-1");
+});
+
+test("buildSiteExplorerTree builds folders, flags deploying and hidden routes, and tracks orphans", () => {
+  const {tree, stats} = buildSiteExplorerTree({
+    posts: [
+      {slug: "six-days-in-paradise2", title: "Six Days", excerpt: "Nassau", publishedAt: "2026-08-23T12:00:00Z", source: "sanity"},
+      {slug: "dock-walk", title: "Dock Walk", excerpt: "Morning", publishedAt: "2026-12-20T00:00:00Z", source: "markdown"},
+    ],
+    githubSlugs: ["dock-walk", "upcoming-post"],
+    hiddenRoutes: [
+      {path: "/destinations/key-largo/", reason: "Updating", hiddenBy: "mrtedweb@gmail.com", hiddenAt: "2026-12-28T00:00:00Z"},
+      {path: "/old-deleted-page/", reason: null, hiddenBy: "mrtedweb@gmail.com", hiddenAt: "2026-12-27T00:00:00Z"},
+    ],
+  });
+
+  assert.equal(stats.astroCount, 8);
+  assert.equal(stats.sanityCount, 1);
+  assert.equal(stats.markdownCount, 2);
+  assert.equal(stats.deployingCount, 1);
+  assert.equal(stats.hiddenCount, 2);
+
+  const blogFolder = tree.children.find(c => c.path === "/blog/");
+  assert.ok(blogFolder);
+  assert.equal(blogFolder.children.find(c => c.slug === "dock-walk")?.editable, true);
+  assert.equal(blogFolder.children.find(c => c.slug === "six-days-in-paradise2")?.editable, false);
+  assert.equal(blogFolder.children.find(c => c.slug === "upcoming-post")?.deploying, true);
+
+  const destFolder = tree.children.find(c => c.path === "/destinations/");
+  assert.equal(destFolder.children.find(c => c.path === "/destinations/key-largo/")?.hidden, true);
+  assert.equal(tree.children.find(c => c.path === "/old-deleted-page/")?.source, "orphan");
 });
