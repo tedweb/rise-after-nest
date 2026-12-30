@@ -26,7 +26,8 @@
   "vars": {
     "EMAIL_DOMAIN": "riseafternest.com",
     "GITHUB_REPO": "tedweb/rise-after-nest",
-    "GITHUB_BRANCH": "main"
+    "GITHUB_BRANCH": "main",
+    "SANITY_STUDIO_URL": "https://www.sanity.io/manage/project/fmwd9w5x"
   },
   "d1_databases": [
     {
