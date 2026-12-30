@@ -1,4 +1,5 @@
 ---
+import BrandLogo from "./BrandLogo.astro";
 type Props = {transparent?: boolean};
 const {transparent = false} = Astro.props;
 const path = Astro.url.pathname;
@@ -9,7 +10,7 @@ const items = [
 ];
 ---
 <header class:list={["site-header", {transparent}]}>
-  <a class="wordmark" href="/" aria-label="Rise After Nest home">rise after nest<span>✳</span></a>
+  <a class="wordmark" href="/" aria-label="Rise After Nest home"><BrandLogo /></a>
   <nav class="site-nav" aria-label="Main navigation">
     {items.map(item => <a href={item.href} aria-current={path.startsWith(item.match) ? "page" : undefined}>{item.label}</a>)}
   </nav>
