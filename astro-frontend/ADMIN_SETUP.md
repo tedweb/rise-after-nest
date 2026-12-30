@@ -10,6 +10,7 @@ This guide covers local development and production Cloudflare setup for the Rise
 - **Inbound Role-Based Email Routing:** Exported `email()` handler on `src/worker.ts` routes mail via D1, relays verified mail via Cloudflare Email Sending (`EMAIL` binding) with `[Rise After Nest · <Role>]` subject prefixes and `Reply-To` set to the original sender (falling back to raw `message.forward()` if needed), rejects unmapped/unassigned/unverified/disabled addresses with SMTP errors, and logs metadata only (never email bodies).
 - **Automated Destination Verification:** Calls Cloudflare's Email Routing Destination Addresses API when a target email is assigned or updated in `/admin/roles/`.
 - **Site Explorer (`/admin/explorer/`):** Finder-style site map supporting instant reversible Hide/Restore on any public page (via `hidden_routes` in D1, protecting `/`), live preview, Sanity post inspection, and full Create/Edit/Delete for GitHub Markdown stories (`astro-frontend/src/content/posts/*.md`) when `GITHUB_TOKEN` is configured.
+- **Contact Form & Admin Inbox (`/follow-along/`, `/admin/inbox/`):** Cloudflare Turnstile-protected public contact form (`POST /api/contact`) with canonical server-side Siteverify, D1 persistence (`contact_submissions`), best-effort email alerts via the `EMAIL` binding to a verified role address, and a master-detail triage UI gated by the `inbox` permission.
 
 ---
 
@@ -66,7 +67,10 @@ npx wrangler secret put CF_ACCESS_AUD            # AUD tag from your Access appl
 npx wrangler secret put CF_ACCOUNT_ID            # Cloudflare Account ID
 npx wrangler secret put CF_API_TOKEN             # Scoped User API token (see below)
 npx wrangler secret put GITHUB_TOKEN             # Optional: fine-grained PAT for Site Explorer Markdown editing
+npx wrangler secret put TURNSTILE_SECRET         # Cloudflare Turnstile widget secret for POST /api/contact
 ```
+
+Turnstile public settings (`TURNSTILE_SITE_KEY` and `TURNSTILE_HOSTNAMES`) live in `wrangler.jsonc`. Keep production `TURNSTILE_HOSTNAMES` strictly set to `"riseafternest.com"` (never include `localhost` or `127.0.0.1` in production). For local dev, configure `TURNSTILE_SECRET` and `TURNSTILE_HOSTNAMES=localhost,127.0.0.1` in `.dev.vars` (or use Cloudflare's dummy test keypair with `PUBLIC_TURNSTILE_SITEKEY=1x00000000000000000000AA` and `TURNSTILE_HOSTNAMES=example.com`).
 
 For `CF_API_TOKEN`, create a **User API Token** (**My Profile** → **API Tokens** → **Create Token**, *not* Account API Tokens) with the narrowest required scope:
 - **Account** → **Email Routing Addresses** → **Edit** (scoped to this account)

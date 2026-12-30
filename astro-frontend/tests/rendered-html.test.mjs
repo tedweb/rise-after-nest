@@ -14,6 +14,7 @@ test("builds the Rise After Nest scrapbook homepage with production metadata", a
   assert.doesNotMatch(html, /Oh, the places we’ll go/);
   assert.ok(html.indexOf("THE RISE REVIEW") < html.indexOf("EXPLORE BY PLACE"));
   assert.match(html, /https:\/\/riseafternest\.com\/og\.png/);
+  assert.match(html, /href="\/journal\/"/);
 });
 
 test("emits the complete travel-blog sitemap", async () => {
@@ -29,6 +30,8 @@ test("emits the complete travel-blog sitemap", async () => {
   assert.match(pages[0], /Stories worth writing home about/);
   assert.match(pages[4], /The Rise Review/);
   assert.match(pages[5], /The story is just getting good/);
+  assert.match(pages[6], /id="contact-form"/);
+  assert.match(pages[6], /id="contact-turnstile"/);
 });
 
 test("emits the custom not-found page and crawler files", async () => {

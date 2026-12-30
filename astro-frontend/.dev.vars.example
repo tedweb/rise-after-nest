@@ -20,3 +20,10 @@ ADMIN_BOOTSTRAP_EMAILS=admin@example.com
 # GITHUB_TOKEN=github_pat_...
 # Optional: URL to your deployed Sanity Studio for quick "Edit in Studio" links
 # SANITY_STUDIO_URL=https://rise-after-nest.sanity.studio
+
+# Cloudflare Turnstile (Contact Form) — TURNSTILE_SECRET is a secret in production
+# For local dev, either use the live widget secret with TURNSTILE_HOSTNAMES=localhost,127.0.0.1
+# or Cloudflare's always-pass dummy keys (sitekey 1x00000000000000000000AA, hostnames example.com):
+# PUBLIC_TURNSTILE_SITEKEY=1x00000000000000000000AA
+# TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+# TURNSTILE_HOSTNAMES=localhost,127.0.0.1

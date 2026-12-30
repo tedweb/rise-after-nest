@@ -1,0 +1,2 @@
+export const DEFAULT_TURNSTILE_SITE_KEY = "0x4AAAAAAHKHemnpcK6RmaO0";
+export const CONTACT_TURNSTILE_ACTION = "contact";

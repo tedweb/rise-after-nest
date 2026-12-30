@@ -5,13 +5,14 @@ import {hasPermission} from "../lib/auth.ts";
 
 type Props = {
   title: string;
-  section?: "overview" | "roles" | "explorer" | "posts";
+  section?: "overview" | "roles" | "explorer" | "posts" | "inbox";
 };
 
 const {title, section = "overview"} = Astro.props;
 const user = Astro.locals.adminUser;
 const canManageRoles = hasPermission(user, "email_roles");
 const canManagePosts = hasPermission(user, "posts");
+const canManageInbox = hasPermission(user, "inbox");
 const isDevAuth = user?.authMode === "dev";
 ---
 
@@ -56,9 +57,13 @@ const isDevAuth = user?.authMode === "dev";
               <span>Site Explorer</span>
             </a>
           )}
+          {canManageInbox && (
+            <a href="/admin/inbox/" aria-current={section === "inbox" ? "page" : undefined}>
+              <span>Contact Inbox</span>
+            </a>
+          )}
 
           <div class="admin-nav-group">Planned (Phase 2)</div>
-          <span class="nav-disabled"><span>Contact Inbox</span><span class="nav-soon">Soon</span></span>
           <span class="nav-disabled"><span>Subscribers</span><span class="nav-soon">Soon</span></span>
           <span class="nav-disabled"><span>R2 Media</span><span class="nav-soon">Soon</span></span>
           <span class="nav-disabled"><span>Site Ops</span><span class="nav-soon">Soon</span></span>

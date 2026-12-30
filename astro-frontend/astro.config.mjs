@@ -1,6 +1,5 @@
 import {defineConfig} from "astro/config";
 import cloudflare from "@astrojs/cloudflare";
-import react from "@astrojs/react";
 import sitemap from "@astrojs/sitemap";
 import sanity from "@sanity/astro";
 import {loadEnv} from "vite";
@@ -21,7 +20,6 @@ export default defineConfig({
     },
   },
   integrations: [
-    react(),
     sitemap({
       filter: page => !page.includes("/admin") && !page.includes("/api/"),
     }),

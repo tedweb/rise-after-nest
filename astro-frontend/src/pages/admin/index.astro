@@ -3,6 +3,7 @@ import {env} from "cloudflare:workers";
 import AdminLayout from "../../layouts/AdminLayout.astro";
 import {hasPermission} from "../../lib/auth.ts";
 import {isEmailApiConfigured} from "../../lib/cloudflare-email-api.ts";
+import {getContactSubmissionCounts} from "../../lib/contact-repo.ts";
 import {isGitHubConfigured} from "../../lib/github-content-api.ts";
 import {listEmailLogs, listRoles} from "../../lib/roles-repo.ts";
 import {listHiddenRoutes} from "../../lib/route-visibility.ts";
@@ -12,6 +13,7 @@ export const prerender = false;
 const user = Astro.locals.adminUser;
 const canManageRoles = hasPermission(user, "email_roles");
 const canManagePosts = hasPermission(user, "posts");
+const canManageInbox = hasPermission(user, "inbox");
 const dbConfigured = Boolean(env.DB);
 const emailApiReady = isEmailApiConfigured(env);
 const githubReady = isGitHubConfigured(env);
@@ -20,19 +22,24 @@ let roleCount = 0;
 let verifiedCount = 0;
 let logCount = 0;
 let hiddenCount = 0;
+let inboxNewCount = 0;
+let inboxTotalCount = 0;
 let dbError: string | null = null;
 
 if (env.DB) {
   try {
-    const [roles, logs, hidden] = await Promise.all([
+    const [roles, logs, hidden, inboxCounts] = await Promise.all([
       listRoles(env.DB),
       listEmailLogs(env.DB, 50),
       listHiddenRoutes(env.DB),
+      getContactSubmissionCounts(env.DB),
     ]);
     roleCount = roles.length;
     verifiedCount = roles.filter(r => r.verificationStatus === "verified").length;
     logCount = logs.length;
     hiddenCount = hidden.length;
+    inboxNewCount = inboxCounts.newCount;
+    inboxTotalCount = inboxCounts.total;
   } catch (error) {
     dbError = error instanceof Error ? error.message : "Unable to read D1 database.";
   }
@@ -84,6 +91,11 @@ if (env.DB) {
       <strong>{hiddenCount}</strong>
       <small>{githubReady ? "GitHub Markdown editing connected" : "Instant D1 route overrides"}</small>
     </div>
+    <div class="stat-card">
+      <span>Contact Inbox</span>
+      <strong>{inboxNewCount}</strong>
+      <small>{inboxTotalCount} total submissions</small>
+    </div>
   </section>
 
   <section class="quick-grid">
@@ -101,10 +113,17 @@ if (env.DB) {
         <p>Browse every page in a Finder-style tree, hide or restore any page instantaneously, and create, edit, or delete Markdown posts.</p>
       </a>
     )}
+    {canManageInbox && (
+      <a class="quick-card" href="/admin/inbox/">
+        <span class="badge coral">Contact Form</span>
+        <h3>Contact Inbox →</h3>
+        <p>Read Turnstile-verified notes from visitors, reply by email, mark messages read or archived, and keep the inbox tidy.</p>
+      </a>
+    )}
     <div class="quick-card" style="opacity:.75;cursor:default">
       <span class="badge muted">Phase 2</span>
-      <h3>Inbox, Subscribers, R2 Media &amp; Site Ops</h3>
-      <p>Permission slots are already wired into every role so Phase 2 modules drop straight in.</p>
+      <h3>Subscribers, R2 Media &amp; Site Ops</h3>
+      <p>Permission slots are already wired into every role so remaining Phase 2 modules drop straight in.</p>
     </div>
   </section>
 </AdminLayout>

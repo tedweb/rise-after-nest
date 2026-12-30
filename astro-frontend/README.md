@@ -1,6 +1,6 @@
 # Rise After Nest Astro frontend
 
-The production travel site is built with Astro, with a React island for the interactive trip map and a Travel Journal combining Markdown from GitHub with published Sanity posts.
+The production travel site is built with Astro, featuring a Travel Journal combining Markdown from GitHub with published Sanity posts, plus a Cloudflare Workers admin backend.
 
 ## Local development
 

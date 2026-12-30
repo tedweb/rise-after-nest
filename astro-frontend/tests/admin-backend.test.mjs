@@ -50,6 +50,16 @@ import {
 } from "../src/lib/github-content-api.ts";
 import {buildSiteExplorerTree} from "../src/lib/site-map.ts";
 import {
+  createContactSubmission,
+  deleteContactSubmission,
+  getContactSubmissionCounts,
+  listContactSubmissions,
+  updateContactNotificationResult,
+  updateContactSubmissionStatus,
+  validateContactInput,
+} from "../src/lib/contact-repo.ts";
+import {parseAllowedHostnames, verifyTurnstileToken} from "../src/lib/turnstile.ts";
+import {
   createRole,
   deleteRole,
   getRoleById,
@@ -68,6 +78,7 @@ function createFakeD1() {
   const emailLogs = [];
   const hiddenPosts = new Map();
   const hiddenRoutes = new Map();
+  const contactSubmissions = new Map();
 
   function exec(sql, params) {
     const q = sql.replace(/\s+/g, " ").trim();
@@ -281,6 +292,83 @@ function createFakeD1() {
     if (q === "DELETE FROM hidden_routes WHERE path = ?") {
       const existed = hiddenRoutes.delete(params[0]);
       return {results: [], success: true, meta: {changes: existed ? 1 : 0}};
+    }
+
+    if (q.startsWith("INSERT INTO contact_submissions")) {
+      const [id, name, email, subject, message, ip_hash, user_agent, created_at, updated_at] = params;
+      contactSubmissions.set(id, {
+        id,
+        name,
+        email,
+        subject,
+        message,
+        status: "new",
+        notified_to: null,
+        notification_error: null,
+        ip_hash,
+        user_agent,
+        created_at,
+        updated_at,
+      });
+      return {results: [], success: true, meta: {changes: 1}};
+    }
+
+    if (q === "SELECT * FROM contact_submissions WHERE status = ? ORDER BY created_at DESC LIMIT ?") {
+      const [status, limit] = params;
+      const results = [...contactSubmissions.values()]
+        .filter(r => r.status === status)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, limit);
+      return {results, success: true};
+    }
+
+    if (q === "SELECT * FROM contact_submissions ORDER BY created_at DESC LIMIT ?") {
+      const [limit] = params;
+      const results = [...contactSubmissions.values()]
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, limit);
+      return {results, success: true};
+    }
+
+    if (q === "SELECT * FROM contact_submissions WHERE id = ?") {
+      const row = contactSubmissions.get(params[0]);
+      return {results: row ? [row] : [], success: true};
+    }
+
+    if (q === "UPDATE contact_submissions SET status = ?, updated_at = ? WHERE id = ?") {
+      const [status, updated_at, id] = params;
+      const row = contactSubmissions.get(id);
+      if (!row) return {results: [], success: true, meta: {changes: 0}};
+      row.status = status;
+      row.updated_at = updated_at;
+      return {results: [], success: true, meta: {changes: 1}};
+    }
+
+    if (
+      q ===
+      "UPDATE contact_submissions SET notified_to = ?, notification_error = ?, updated_at = ? WHERE id = ?"
+    ) {
+      const [notified_to, notification_error, updated_at, id] = params;
+      const row = contactSubmissions.get(id);
+      if (!row) return {results: [], success: true, meta: {changes: 0}};
+      row.notified_to = notified_to;
+      row.notification_error = notification_error;
+      row.updated_at = updated_at;
+      return {results: [], success: true, meta: {changes: 1}};
+    }
+
+    if (q === "DELETE FROM contact_submissions WHERE id = ?") {
+      const existed = contactSubmissions.delete(params[0]);
+      return {results: [], success: true, meta: {changes: existed ? 1 : 0}};
+    }
+
+    if (q === "SELECT status, COUNT(*) AS cnt FROM contact_submissions GROUP BY status") {
+      const buckets = new Map();
+      for (const row of contactSubmissions.values()) {
+        buckets.set(row.status, (buckets.get(row.status) ?? 0) + 1);
+      }
+      const results = [...buckets.entries()].map(([status, cnt]) => ({status, cnt}));
+      return {results, success: true};
     }
 
     throw new Error(`Unexpected fake D1 query: ${q}`);
@@ -876,4 +964,152 @@ test("buildSiteExplorerTree builds folders, flags deploying and hidden routes, a
   const destFolder = tree.children.find(c => c.path === "/destinations/");
   assert.equal(destFolder.children.find(c => c.path === "/destinations/key-largo/")?.hidden, true);
   assert.equal(tree.children.find(c => c.path === "/old-deleted-page/")?.source, "orphan");
+});
+
+test("verifyTurnstileToken validates success, action, hostname, length, and fails closed", async () => {
+  const prodHosts = parseAllowedHostnames(" riseafternest.com , ");
+  assert.deepEqual([...prodHosts], ["riseafternest.com"]);
+
+  const okResult = await verifyTurnstileToken({
+    token: "valid-token",
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    remoteIp: "203.0.113.10",
+    fetchImpl: async () =>
+      new Response(JSON.stringify({success: true, action: "contact", hostname: "riseafternest.com"}), {
+        status: 200,
+      }),
+  });
+  assert.equal(okResult.ok, true);
+  assert.equal(okResult.hostname, "riseafternest.com");
+
+  const wrongAction = await verifyTurnstileToken({
+    token: "valid-token",
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({success: true, action: "login", hostname: "riseafternest.com"}), {
+        status: 200,
+      }),
+  });
+  assert.equal(wrongAction.ok, false);
+  assert.deepEqual(wrongAction.errorCodes, ["action-mismatch"]);
+
+  const wrongHost = await verifyTurnstileToken({
+    token: "valid-token",
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({success: true, action: "contact", hostname: "localhost"}), {
+        status: 200,
+      }),
+  });
+  assert.equal(wrongHost.ok, false);
+  assert.deepEqual(wrongHost.errorCodes, ["hostname-mismatch"]);
+
+  let called = false;
+  const emptyToken = await verifyTurnstileToken({
+    token: "   ",
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    fetchImpl: async () => {
+      called = true;
+      return new Response("{}");
+    },
+  });
+  assert.equal(emptyToken.ok, false);
+  assert.equal(called, false);
+
+  const oversized = await verifyTurnstileToken({
+    token: "a".repeat(2049),
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    fetchImpl: async () => {
+      called = true;
+      return new Response("{}");
+    },
+  });
+  assert.equal(oversized.ok, false);
+  assert.equal(called, false);
+
+  const httpFail = await verifyTurnstileToken({
+    token: "valid-token",
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    fetchImpl: async () => new Response("error", {status: 500}),
+  });
+  assert.equal(httpFail.ok, false);
+  assert.deepEqual(httpFail.errorCodes, ["siteverify-http-error"]);
+
+  const networkFail = await verifyTurnstileToken({
+    token: "valid-token",
+    secret: "secret-key",
+    expectedAction: "contact",
+    expectedHostnames: prodHosts,
+    fetchImpl: async () => {
+      throw new Error("boom");
+    },
+  });
+  assert.equal(networkFail.ok, false);
+  assert.deepEqual(networkFail.errorCodes, ["siteverify-error"]);
+});
+
+test("contact-repo validates input and supports full inbox CRUD and counts", async () => {
+  assert.throws(
+    () => validateContactInput({name: "", email: "a@b.co", message: "Hi"}),
+    /Name must be between 1 and 120 characters/,
+  );
+  assert.throws(
+    () => validateContactInput({name: "Ada", email: "not-an-email", message: "Hi"}),
+    /Email address is not valid/,
+  );
+  assert.throws(
+    () => validateContactInput({name: "Ada", email: "ada@example.com", message: "   "}),
+    /Message must be between 1 and 5000 characters/,
+  );
+
+  const db = createFakeD1();
+  const created = await createContactSubmission(db, {
+    name: "  Ada Lovelace ",
+    email: "ADA@Example.com",
+    subject: "Nassau tips",
+    message: "Loved your harbor photos!",
+    ipHash: "deadbeef01234567",
+    userAgent: "TestAgent/1.0",
+  });
+  assert.equal(created.name, "Ada Lovelace");
+  assert.equal(created.email, "ada@example.com");
+  assert.equal(created.status, "new");
+
+  await updateContactNotificationResult(db, created.id, {
+    notifiedTo: "mrtedweb@gmail.com",
+    notificationError: null,
+  });
+
+  const allBefore = await listContactSubmissions(db);
+  assert.equal(allBefore.length, 1);
+  assert.equal(allBefore[0].notifiedTo, "mrtedweb@gmail.com");
+
+  const updated = await updateContactSubmissionStatus(db, created.id, "read");
+  assert.equal(updated?.status, "read");
+  assert.equal((await listContactSubmissions(db, {status: "new"})).length, 0);
+  assert.equal((await listContactSubmissions(db, {status: "read"})).length, 1);
+
+  const counts = await getContactSubmissionCounts(db);
+  assert.deepEqual(counts, {total: 1, newCount: 0, readCount: 1, archivedCount: 0});
+
+  assert.equal(await deleteContactSubmission(db, created.id), true);
+  assert.equal(await deleteContactSubmission(db, created.id), false);
+  assert.deepEqual(await getContactSubmissionCounts(db), {
+    total: 0,
+    newCount: 0,
+    readCount: 0,
+    archivedCount: 0,
+  });
 });

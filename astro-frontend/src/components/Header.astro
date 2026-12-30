@@ -4,6 +4,7 @@ type Props = {transparent?: boolean};
 const {transparent = false} = Astro.props;
 const path = Astro.url.pathname;
 const items = [
+  {label:"Journal", href:"/journal/", match:"/journal"},
   {label:"Post Cards", href:"/destinations/", match:"/destinations"},
   {label:"Rise Reviews", href:"/rise-reviews/", match:"/rise-reviews"},
   {label:"Meet the Markotts", href:"/about/", match:"/about"},

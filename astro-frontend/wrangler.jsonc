@@ -29,7 +29,9 @@
     "EMAIL_DOMAIN": "riseafternest.com",
     "GITHUB_REPO": "tedweb/rise-after-nest",
     "GITHUB_BRANCH": "main",
-    "SANITY_STUDIO_URL": "https://www.sanity.io/manage/project/fmwd9w5x"
+    "SANITY_STUDIO_URL": "https://www.sanity.io/manage/project/fmwd9w5x",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAHKHemnpcK6RmaO0",
+    "TURNSTILE_HOSTNAMES": "riseafternest.com"
   },
   "d1_databases": [
     {

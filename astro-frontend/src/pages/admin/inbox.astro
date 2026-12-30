@@ -1,0 +1,449 @@
+---
+import {env} from "cloudflare:workers";
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import type {ContactSubmissionCounts, ContactSubmissionRecord} from "../../lib/admin-types.ts";
+import {hasPermission} from "../../lib/auth.ts";
+import {getContactSubmissionCounts, listContactSubmissions} from "../../lib/contact-repo.ts";
+
+export const prerender = false;
+
+const user = Astro.locals.adminUser;
+const canManageInbox = hasPermission(user, "inbox");
+
+let submissions: ContactSubmissionRecord[] = [];
+let counts: ContactSubmissionCounts = {total: 0, newCount: 0, readCount: 0, archivedCount: 0};
+let loadError: string | null = null;
+
+if (canManageInbox && env.DB) {
+  try {
+    [submissions, counts] = await Promise.all([
+      listContactSubmissions(env.DB, {limit: 150}),
+      getContactSubmissionCounts(env.DB),
+    ]);
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : "Unable to load contact submissions.";
+  }
+}
+
+const initialPayload = JSON.stringify({submissions, counts}).replace(/</g, "\\u003c");
+---
+
+<AdminLayout title="Contact Inbox" section="inbox">
+  <header class="admin-header">
+    <div>
+      <p class="admin-kicker">VISITOR MESSAGES</p>
+      <h1>Contact Inbox</h1>
+      <p>
+        Review notes submitted through the Turnstile-protected contact form on
+        <a href="/follow-along/#contact" target="_blank" rel="noreferrer"><strong>/follow-along/</strong> ↗</a>.
+      </p>
+    </div>
+  </header>
+
+  {!canManageInbox ? (
+    <div class="alert error">
+      <strong>Access denied.</strong> Your account does not have the <code>inbox</code> permission.
+    </div>
+  ) : !env.DB ? (
+    <div class="alert warn">
+      <strong>D1 database binding missing.</strong> Bind <code>DB</code> and apply migration
+      <code>0003_contact_inbox.sql</code>.
+    </div>
+  ) : (
+    <>
+      {loadError && (
+        <div class="alert error">
+          <strong>Database error:</strong> {loadError}
+        </div>
+      )}
+
+      <div id="inbox-feedback" class="alert" hidden></div>
+
+      <section class="inbox-toolbar">
+        <div class="inbox-filters" role="tablist" aria-label="Filter submissions">
+          <button type="button" class="inbox-filter is-active" data-filter="all">
+            All <span class="badge muted" data-count="total">{counts.total}</span>
+          </button>
+          <button type="button" class="inbox-filter" data-filter="new">
+            New <span class="badge coral" data-count="newCount">{counts.newCount}</span>
+          </button>
+          <button type="button" class="inbox-filter" data-filter="read">
+            Read <span class="badge green" data-count="readCount">{counts.readCount}</span>
+          </button>
+          <button type="button" class="inbox-filter" data-filter="archived">
+            Archived <span class="badge muted" data-count="archivedCount">{counts.archivedCount}</span>
+          </button>
+        </div>
+        <button type="button" id="inbox-refresh" class="btn secondary">Refresh</button>
+      </section>
+
+      <section class="inbox-layout">
+        <div id="inbox-list" class="inbox-list" aria-label="Contact submissions"></div>
+        <div id="inbox-detail" class="inbox-detail">
+          <p class="inbox-empty">Select a message to read the full note.</p>
+        </div>
+      </section>
+
+      <script is:inline id="inbox-initial-data" type="application/json" set:html={initialPayload}></script>
+    </>
+  )}
+</AdminLayout>
+
+<script>
+  type ContactStatus = "new" | "read" | "archived";
+
+  type ContactSubmission = {
+    id: string;
+    name: string;
+    email: string;
+    subject: string;
+    message: string;
+    status: ContactStatus;
+    notifiedTo: string | null;
+    notificationError: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+
+  type ContactCounts = {
+    total: number;
+    newCount: number;
+    readCount: number;
+    archivedCount: number;
+  };
+
+  const dataEl = document.getElementById("inbox-initial-data");
+  const listEl = document.getElementById("inbox-list");
+  const detailEl = document.getElementById("inbox-detail");
+  const feedbackEl = document.getElementById("inbox-feedback");
+  const refreshBtn = document.getElementById("inbox-refresh") as HTMLButtonElement | null;
+  const filterBtns = Array.from(document.querySelectorAll<HTMLButtonElement>(".inbox-filter"));
+
+  if (dataEl && listEl && detailEl) {
+    let parsed: {submissions: ContactSubmission[]; counts: ContactCounts} = {
+      submissions: [],
+      counts: {total: 0, newCount: 0, readCount: 0, archivedCount: 0},
+    };
+    try {
+      parsed = JSON.parse(dataEl.textContent || "{}");
+    } catch {
+      // ignore malformed seed
+    }
+
+    let submissions: ContactSubmission[] = Array.isArray(parsed.submissions) ? parsed.submissions : [];
+    let counts: ContactCounts = parsed.counts ?? {total: 0, newCount: 0, readCount: 0, archivedCount: 0};
+    let activeFilter: "all" | ContactStatus = "all";
+    let selectedId: string | null = submissions[0]?.id ?? null;
+
+    function showFeedback(message: string, kind: "ok" | "error") {
+      if (!feedbackEl) return;
+      feedbackEl.hidden = false;
+      feedbackEl.textContent = message;
+      feedbackEl.className = kind === "error" ? "alert error" : "alert ok";
+    }
+
+    function clearFeedback() {
+      if (!feedbackEl) return;
+      feedbackEl.hidden = true;
+      feedbackEl.textContent = "";
+    }
+
+    function formatTimestamp(iso: string): string {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return iso;
+      return date.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    }
+
+    function getFiltered(): ContactSubmission[] {
+      if (activeFilter === "all") return submissions;
+      return submissions.filter(item => item.status === activeFilter);
+    }
+
+    function updateCounts() {
+      const mapping: Array<[string, number]> = [
+        ["total", counts.total],
+        ["newCount", counts.newCount],
+        ["readCount", counts.readCount],
+        ["archivedCount", counts.archivedCount],
+      ];
+      for (const [key, value] of mapping) {
+        const el = document.querySelector(`[data-count="${key}"]`);
+        if (el) el.textContent = String(value);
+      }
+      for (const btn of filterBtns) {
+        btn.classList.toggle("is-active", btn.dataset.filter === activeFilter);
+      }
+    }
+
+    function renderList() {
+      if (!listEl) return;
+      listEl.replaceChildren();
+      const items = getFiltered();
+      if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "inbox-empty";
+        empty.textContent =
+          activeFilter === "all"
+            ? "No messages yet. Notes sent from /follow-along/ will appear here."
+            : `No ${activeFilter} messages.`;
+        listEl.appendChild(empty);
+        return;
+      }
+
+      if (!selectedId || !items.some(item => item.id === selectedId)) {
+        selectedId = items[0].id;
+      }
+
+      for (const item of items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "inbox-item";
+        if (item.id === selectedId) btn.classList.add("is-selected");
+        if (item.status === "new") btn.classList.add("is-unread");
+
+        const top = document.createElement("div");
+        top.className = "inbox-item-top";
+
+        const sender = document.createElement("strong");
+        sender.className = "inbox-item-sender";
+        sender.textContent = item.name;
+
+        const time = document.createElement("span");
+        time.className = "inbox-item-date";
+        time.textContent = formatTimestamp(item.createdAt);
+
+        top.append(sender, time);
+
+        const subject = document.createElement("div");
+        subject.className = "inbox-item-subject";
+        subject.textContent = item.subject || "(no subject)";
+
+        const excerpt = document.createElement("p");
+        excerpt.className = "inbox-item-excerpt";
+        excerpt.textContent = item.message.replace(/\s+/g, " ").slice(0, 110);
+
+        btn.append(top, subject, excerpt);
+        btn.addEventListener("click", () => {
+          selectedId = item.id;
+          clearFeedback();
+          renderList();
+          renderDetail();
+        });
+        listEl.appendChild(btn);
+      }
+    }
+
+    function makeStatusBadge(status: ContactStatus): HTMLSpanElement {
+      const badge = document.createElement("span");
+      badge.className =
+        status === "new" ? "badge coral" : status === "read" ? "badge green" : "badge muted";
+      badge.textContent = status;
+      return badge;
+    }
+
+    function renderDetail() {
+      if (!detailEl) return;
+      detailEl.replaceChildren();
+      const items = getFiltered();
+      const item = items.find(entry => entry.id === selectedId) ?? null;
+
+      if (!item) {
+        const empty = document.createElement("p");
+        empty.className = "inbox-empty";
+        empty.textContent = "Select a message to read the full note.";
+        detailEl.appendChild(empty);
+        return;
+      }
+
+      const header = document.createElement("div");
+      header.className = "inbox-detail-header";
+
+      const titleGroup = document.createElement("div");
+      const metaRow = document.createElement("div");
+      metaRow.className = "inbox-detail-meta";
+      metaRow.appendChild(makeStatusBadge(item.status));
+
+      const dateSpan = document.createElement("span");
+      dateSpan.textContent = formatTimestamp(item.createdAt);
+      metaRow.appendChild(dateSpan);
+
+      const h2 = document.createElement("h2");
+      h2.className = "inbox-detail-subject";
+      h2.textContent = item.subject || "(no subject)";
+
+      const fromP = document.createElement("p");
+      fromP.className = "inbox-detail-from";
+      const fromStrong = document.createElement("strong");
+      fromStrong.textContent = item.name;
+      fromP.append(fromStrong, document.createTextNode(" <"));
+      const emailLink = document.createElement("a");
+      emailLink.href = `mailto:${item.email}`;
+      emailLink.textContent = item.email;
+      fromP.append(emailLink, document.createTextNode(">"));
+
+      titleGroup.append(metaRow, h2, fromP);
+      header.appendChild(titleGroup);
+
+      const alertInfo = document.createElement("div");
+      alertInfo.className = "inbox-alert-info";
+      if (item.notifiedTo) {
+        alertInfo.textContent = `Email alert delivered to ${item.notifiedTo}`;
+      } else if (item.notificationError) {
+        alertInfo.textContent = `Alert not sent: ${item.notificationError}`;
+        alertInfo.classList.add("is-warn");
+      } else {
+        alertInfo.textContent = "No email alert recorded.";
+        alertInfo.classList.add("is-warn");
+      }
+
+      const body = document.createElement("div");
+      body.className = "inbox-message-body";
+      body.textContent = item.message;
+
+      const actions = document.createElement("div");
+      actions.className = "inbox-detail-actions";
+
+      const replyLink = document.createElement("a");
+      replyLink.className = "btn primary";
+      const replySubject = item.subject
+        ? item.subject.startsWith("Re:")
+          ? item.subject
+          : `Re: ${item.subject}`
+        : "Re: Your note to Rise After Nest";
+      replyLink.href = `mailto:${encodeURIComponent(item.email)}?subject=${encodeURIComponent(replySubject)}`;
+      replyLink.textContent = "Reply via Email ↗";
+      actions.appendChild(replyLink);
+
+      if (item.status !== "read") {
+        const markReadBtn = document.createElement("button");
+        markReadBtn.type = "button";
+        markReadBtn.className = "btn secondary";
+        markReadBtn.textContent = item.status === "archived" ? "Move to Read" : "Mark as Read";
+        markReadBtn.addEventListener("click", () => updateStatus(item.id, "read"));
+        actions.appendChild(markReadBtn);
+      } else {
+        const markUnreadBtn = document.createElement("button");
+        markUnreadBtn.type = "button";
+        markUnreadBtn.className = "btn secondary";
+        markUnreadBtn.textContent = "Mark Unread";
+        markUnreadBtn.addEventListener("click", () => updateStatus(item.id, "new"));
+        actions.appendChild(markUnreadBtn);
+      }
+
+      if (item.status !== "archived") {
+        const archiveBtn = document.createElement("button");
+        archiveBtn.type = "button";
+        archiveBtn.className = "btn secondary";
+        archiveBtn.textContent = "Archive";
+        archiveBtn.addEventListener("click", () => updateStatus(item.id, "archived"));
+        actions.appendChild(archiveBtn);
+      }
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn danger";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", () => removeSubmission(item));
+      actions.appendChild(deleteBtn);
+
+      detailEl.append(header, alertInfo, body, actions);
+    }
+
+    async function refreshAll() {
+      if (refreshBtn) refreshBtn.disabled = true;
+      try {
+        const res = await fetch("/api/admin/inbox", {headers: {Accept: "application/json"}});
+        const body = (await res.json()) as {
+          submissions?: ContactSubmission[];
+          counts?: ContactCounts;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(body.error || "Failed to refresh inbox.");
+        submissions = body.submissions ?? [];
+        counts = body.counts ?? counts;
+        updateCounts();
+        renderList();
+        renderDetail();
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : "Failed to refresh inbox.", "error");
+      } finally {
+        if (refreshBtn) refreshBtn.disabled = false;
+      }
+    }
+
+    async function updateStatus(id: string, status: ContactStatus) {
+      clearFeedback();
+      try {
+        const res = await fetch(`/api/admin/inbox/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({status}),
+        });
+        const body = (await res.json()) as {
+          submission?: ContactSubmission;
+          counts?: ContactCounts;
+          error?: string;
+        };
+        if (!res.ok || !body.submission) {
+          throw new Error(body.error || "Failed to update message status.");
+        }
+        submissions = submissions.map(item => (item.id === id ? body.submission! : item));
+        if (body.counts) counts = body.counts;
+        updateCounts();
+        renderList();
+        renderDetail();
+        showFeedback(`Message marked as ${status}.`, "ok");
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : "Update failed.", "error");
+      }
+    }
+
+    async function removeSubmission(item: ContactSubmission) {
+      const confirmed = window.confirm(`Permanently delete the message from ${item.name}?`);
+      if (!confirmed) return;
+      clearFeedback();
+      try {
+        const res = await fetch(`/api/admin/inbox/${encodeURIComponent(item.id)}`, {
+          method: "DELETE",
+        });
+        const body = (await res.json()) as {counts?: ContactCounts; error?: string};
+        if (!res.ok) throw new Error(body.error || "Failed to delete message.");
+        submissions = submissions.filter(entry => entry.id !== item.id);
+        if (body.counts) counts = body.counts;
+        selectedId = null;
+        updateCounts();
+        renderList();
+        renderDetail();
+        showFeedback("Message deleted.", "ok");
+      } catch (error) {
+        showFeedback(error instanceof Error ? error.message : "Delete failed.", "error");
+      }
+    }
+
+    for (const btn of filterBtns) {
+      btn.addEventListener("click", () => {
+        const nextFilter = btn.dataset.filter as "all" | ContactStatus;
+        activeFilter = nextFilter;
+        clearFeedback();
+        updateCounts();
+        renderList();
+        renderDetail();
+      });
+    }
+
+    refreshBtn?.addEventListener("click", () => {
+      clearFeedback();
+      refreshAll();
+    });
+
+    updateCounts();
+    renderList();
+    renderDetail();
+  }
+</script>

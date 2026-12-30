@@ -20,7 +20,7 @@ export const PERMISSION_LABELS: Record<AdminPermission, {label: string; descript
   },
   inbox: {
     label: "Inbox",
-    description: "View and manage visitor contact submissions (Phase 2).",
+    description: "View, triage, and delete visitor contact form submissions.",
   },
   subscribers: {
     label: "Subscribers",
@@ -127,6 +127,9 @@ export interface WorkerEnv {
   GITHUB_REPO?: string;
   GITHUB_BRANCH?: string;
   SANITY_STUDIO_URL?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  TURNSTILE_HOSTNAMES?: string;
 }
 
 export interface RoleRecord {
@@ -169,6 +172,31 @@ export interface HiddenRouteRecord {
   reason: string | null;
   hiddenBy: string;
   hiddenAt: string;
+}
+
+export const CONTACT_STATUSES = ["new", "read", "archived"] as const;
+export type ContactSubmissionStatus = (typeof CONTACT_STATUSES)[number];
+
+export interface ContactSubmissionRecord {
+  id: string;
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+  status: ContactSubmissionStatus;
+  notifiedTo: string | null;
+  notificationError: string | null;
+  ipHash: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContactSubmissionCounts {
+  total: number;
+  newCount: number;
+  readCount: number;
+  archivedCount: number;
 }
 
 export type SiteNodeSource = "astro" | "sanity" | "markdown" | "orphan" | "folder";
