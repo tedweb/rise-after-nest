@@ -1,5 +1,6 @@
 ---
 import "../styles/admin.css";
+import BrandLogo from "../components/BrandLogo.astro";
 import {hasPermission} from "../lib/auth.ts";
 
 type Props = {
@@ -21,9 +22,11 @@ const isDevAuth = user?.authMode === "dev";
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
     <title>{title} | Rise After Nest Admin</title>
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-    <link rel="icon" type="image/png" href="/favicon.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2" />
+    <link rel="icon" type="image/png" href="/favicon.png?v=2" />
+    <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -34,8 +37,8 @@ const isDevAuth = user?.authMode === "dev";
   <body class="admin-body">
     <div class="admin-shell">
       <aside class="admin-sidebar">
-        <a class="admin-brand" href="/admin/">
-          <strong>rise after nest<span>✳</span></strong>
+        <a class="admin-brand" href="/admin/" aria-label="Rise After Nest Admin">
+          <span class="wordmark"><BrandLogo /></span>
           <small>Operations Admin</small>
         </a>
 

@@ -15,6 +15,7 @@
       "!/_astro/*",
       "!/images/*",
       "!/favicon*",
+      "!/logo-mark.svg",
       "!/apple-touch-icon.png",
       "!/og.png",
       "!/robots.txt",

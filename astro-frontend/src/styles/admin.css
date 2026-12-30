@@ -56,16 +56,37 @@ a {
   padding-bottom: 1.25rem;
 }
 
-.admin-brand strong {
-  display: block;
+.admin-brand .wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
   font-family: var(--display);
-  font-size: 1.35rem;
+  font-size: 1.15rem;
+  font-weight: 700;
   letter-spacing: -0.05em;
+  color: var(--paper);
+  white-space: nowrap;
 }
 
-.admin-brand strong span {
-  color: var(--yellow);
-  margin-left: 0.25rem;
+.admin-brand .brand-mark {
+  height: 1.9em;
+  width: auto;
+  display: block;
+  flex-shrink: 0;
+}
+
+.admin-brand .wordmark-text {
+  line-height: 1;
+}
+
+.admin-brand .brand-spark {
+  width: 0.68em;
+  height: 0.68em;
+  display: block;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: -0.1em;
+  margin-left: -0.26rem;
 }
 
 .admin-brand small {
